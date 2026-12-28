@@ -1,14 +1,19 @@
 import * as THREE from './three.module.min.js';
 import { World, buildTable, makeBall, isMoving, UK, FEEL, DT } from './physics.js';
+import { TIP, speedOf, powerFor, safeRadius, chalkWear, miscueRisk, cueAngle } from './cue.js';
+import { newFrame, judge, leftOf } from './rules.js';
+import { REGULARS, think, readShot } from './ai.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const SPEC = UK, HL = SPEC.L / 2, HW = SPEC.W / 2;
 const BAULK = -HL + SPEC.L / 5, SPOT = SPEC.L / 4;
-const TIP = 0.5;                                   // furthest the tip can strike from centre, in ball radii
 
 // ---------- Settings ----------
-const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 2, snd: 1 };
+const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 2, snd: 1, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
+const CHALKS = ['#3f86c6', '#3f9e63', '#c9463f', '#8a5cc2', '#e08a35', '#e2709c', '#e0b430'];
+const CUES = [['#d9ab66', '#1b1010'], ['#8a5630', '#2a0d0a'], ['#e3c592', '#8f1f25'], ['#c9a877', '#1f4b6b'], ['#f0d9a6', '#c79a4b']]; // shaft, butt
+const CLOTHS = ['#075a35', '#0b4a78', '#7a1a26', '#4a2a6e', '#2f3438'];
 let set = { ...DEF };
 try { set = { ...DEF, ...JSON.parse(localStorage.getItem('pubpool') || '{}') }; } catch {}
 const save = () => { try { localStorage.setItem('pubpool', JSON.stringify(set)); } catch {} };
@@ -125,16 +130,20 @@ const M = {
 }
 
 // ---------- Table ----------
-const clothTex = canvasTex(2048, 1024, (g, w, h) => {
-  g.fillStyle = '#075a35'; g.fillRect(0, 0, w, h); speckle(g, w, h, 90000, 0.035);
+const clothTex = canvasTex(2048, 1024, () => {});
+function paintCloth() {
+  const g = clothTex.image.getContext('2d'), w = 2048, h = 1024, col = CLOTHS[set.clothC] || CLOTHS[0];
+  g.fillStyle = col; g.fillRect(0, 0, w, h); speckle(g, w, h, 90000, 0.035);
   const X = x => (x / 2.2 + 0.5) * w, Y = y => (0.5 - y / 1.1) * h;
   g.strokeStyle = '#e9efe0'; g.lineWidth = 3.5; g.beginPath(); g.moveTo(X(BAULK), Y(HW + .03)); g.lineTo(X(BAULK), Y(-HW - .03)); g.stroke();
   g.fillStyle = '#10160f'; g.beginPath(); g.arc(X(SPOT), Y(0), 6, 0, 7); g.fill();
-});
+  clothTex.needsUpdate = true; cushMat.color.set(col).multiplyScalar(0.86);
+}
 clothTex.repeat.set(1 / 2.2, 1 / 1.1); clothTex.offset.set(0.5, 0.5);
 clothTex.wrapS = clothTex.wrapT = THREE.RepeatWrapping;
 const clothMat = std({ map: clothTex, roughness: 0.95, envMapIntensity: 0.25 });
 const cushMat = std({ color: '#07522f', roughness: 0.9, envMapIntensity: 0.25 });
+paintCloth();
 let tableGroup;
 
 // Grow a convex polygon by r with rounded corners: exactly the edge the physics uses.
@@ -155,7 +164,7 @@ function buildTableMesh() {
   const add = (geo, mat, z = 0, cast = false) => { const m = new THREE.Mesh(geo, mat); m.position.z = z; m.receiveShadow = true; m.castShadow = cast; g.add(m); return m; };
   const X = HL + SPEC.jaw + SPEC.depth, Y = HW + SPEC.jaw + SPEC.depth;
   const rect = (a, b) => new THREE.Shape([[-a, -b], [a, -b], [a, b], [-a, b]].map(p => new THREE.Vector2(...p)));
-  const bed = rect(X + 0.03, Y + 0.03);
+  const bed = rect(X + 0.05, Y + 0.05);
   for (const h of table.holes) { const p = new THREE.Path(); p.absarc(h.x, h.y, h.r, 0, Math.PI * 2, true); bed.holes.push(p); }
   add(new THREE.ShapeGeometry(bed, 40), clothMat);
   for (const c of table.cush)
@@ -191,15 +200,17 @@ buildTableMesh();
 
 // ---------- Balls, cue and guide ----------
 const COL = { cue: '#f7f0df', red: '#c3101c', yellow: '#f2b90f', black: '#0c0c0e' };
+function spots(g, w, h) { // red spots so you can read the spin
+  g.fillStyle = '#c3202a';
+  for (const x of [64, 192, 320, 448]) { g.beginPath(); g.arc(x, 128, 13, 0, 7); g.fill(); }
+  g.fillRect(0, 0, w, 10); g.fillRect(0, h - 10, w, 10);
+}
 function ballTex(kind) {
   if (kind === 'red' || kind === 'yellow') return null;
   return canvasTex(512, 256, (g, w, h) => {
     g.fillStyle = COL[kind]; g.fillRect(0, 0, w, h);
-    if (kind === 'cue') { // red spots so you can read the spin
-      g.fillStyle = '#c3202a';
-      for (const x of [64, 192, 320, 448]) { g.beginPath(); g.arc(x, 128, 13, 0, 7); g.fill(); }
-      g.fillRect(0, 0, w, 10); g.fillRect(0, h - 10, w, 10);
-    } else for (const x of [128, 384]) {
+    if (kind === 'cue') spots(g, w, h);
+    else for (const x of [128, 384]) {
       g.fillStyle = '#f6f1e4'; g.beginPath(); g.arc(x, 128, 34, 0, 7); g.fill();
       g.fillStyle = '#0c0c0e'; g.font = '800 48px Figtree,Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('8', x, 131);
     }
@@ -207,6 +218,29 @@ function ballTex(kind) {
 }
 const bMat = {};
 for (const k in COL) { const t = ballTex(k); bMat[k] = std({ color: t ? '#fff' : COL[k], map: t, roughness: 0.07, envMapIntensity: 1.6 }); }
+// Chalk left on the cue ball: each strike leaves a smudge where the tip landed, and it rubs off as the ball rolls
+let marks = [];
+function paintMarks() {
+  const g = bMat.cue.map.image.getContext('2d'), w = 512, h = 256;
+  g.globalAlpha = 1; g.fillStyle = COL.cue; g.fillRect(0, 0, w, h); spots(g, w, h);
+  for (const m of marks) {
+    const sx = 1 / Math.max(0.12, Math.sin(m.v * Math.PI));
+    for (const u of [m.u - 1, m.u, m.u + 1]) for (const [ox, oy, rr, al] of m.blobs) {
+      g.globalAlpha = Math.min(0.9, m.a * al); g.fillStyle = m.c; g.beginPath(); g.ellipse(u * w + ox * sx, m.v * h + oy, rr * sx, rr, 0, 0, 7); g.fill();
+    }
+  }
+  g.globalAlpha = 1; bMat.cue.map.needsUpdate = true;
+}
+function markBall(n, color, amount) { // n: contact direction from the ball's centre, in table axes
+  const p = new THREE.Vector3(...n).applyQuaternion(meshes[0].quaternion.clone().invert()).normalize();
+  marks.forEach(m => { m.a *= 0.8; }); marks = marks.filter(m => m.a > 0.08).slice(-12);
+  const blobs = [[0, 0, 11, 0.5], [0.5, 0.5, 7.5, 0.75]];
+  for (let i = 0; i < 12; i++) { const a = Math.random() * 7, d = 7 + Math.random() * 10; blobs.push([Math.cos(a) * d, Math.sin(a) * d, 0.8 + Math.random() * 1.8, 0.75]); }
+  if (amount > 0.05) marks.push({ u: (Math.atan2(p.z, -p.x) / (2 * Math.PI) + 1) % 1, v: Math.acos(clamp(p.y, -1, 1)) / Math.PI, c: color, a: 0.25 + 0.75 * amount, blobs });
+  paintMarks();
+}
+function wipeBall() { if (marks.length) { marks = []; paintMarks(); } }
+
 // Soft dark patch where each ball meets the cloth, so it sits on the table instead of floating
 const contactMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: canvasTex(128, 128, (g) => {
   const r = g.createRadialGradient(64, 64, 4, 64, 64, 64); r.addColorStop(0, 'rgba(0,12,5,.95)'); r.addColorStop(0.35, 'rgba(0,12,5,.6)'); r.addColorStop(1, 'rgba(0,12,5,0)');
@@ -224,12 +258,13 @@ function syncMeshes() {
   });
 }
 const cueG = new THREE.Group(); // points along +x with the tip at the origin
+const tipMat = std({ color: '#2f7fb0', roughness: 0.95 }), shaftMat = std({ map: wood('#ffffff', '#5a3a1c'), roughness: 0.3 }), buttMat = std({ roughness: 0.25 });
 {
   const cyl = (r1, r2, l, x, mat) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, l, 20), mat); m.rotation.z = -Math.PI / 2; m.position.x = x - l / 2; m.castShadow = true; cueG.add(m); };
-  cyl(0.0042, 0.0045, 0.006, 0, std({ color: '#2f7fb0', roughness: 0.95 }));
+  cyl(0.0042, 0.0045, 0.006, 0, tipMat);
   cyl(0.0046, 0.0048, 0.012, -0.006, M.brass);
-  cyl(0.0048, 0.0105, 0.95, -0.018, std({ map: wood('#d9ab66', '#7a4a1c'), roughness: 0.3 }));
-  cyl(0.0105, 0.014, 0.44, -0.968, std({ color: '#1b1010', roughness: 0.25 }));
+  cyl(0.0048, 0.0105, 0.95, -0.018, shaftMat);
+  cyl(0.0105, 0.014, 0.44, -0.968, buttMat);
   world3.add(cueG);
 }
 class Ribbon {
@@ -275,49 +310,196 @@ const SETUPS = [
 
 // ---------- Game state ----------
 let world = new World(table, feel, []);
-let aim = 0, spin = { x: 0, y: 0 }, power = 0, busy = false, hand = false, topView = false, shots = 0, setup = 0;
+let aim = 0, spin = { x: 0, y: 0 }, elUser = 0, power = 0, busy = false, hand = false, topView = false, shots = 0;
 let before = null, strike = null, camLift = 0, camH = 0.36, shotDir = 0, shotPos = [0, 0], dirty = 30, aimDirty = true;
+let mode = 'menu', kind = '', opp = null, frame = null, chalks = [1, 1], cpu = null, ended = false, log = null, visit = 0, chalking = 0, cueEl = 0.07;
 const cue = () => world.balls[0];
 const poke = (n = 3) => { dirty = Math.max(dirty, n); };
+const isCpu = i => !!opp && i === 1;
+const canPlay = () => mode !== 'menu' && !busy && !cpu && !ended && !chalking;
+const seat = () => kind === 'two' && frame ? frame.turn : 0;                 // whose chalk and cue are in use
+const level = () => cpu || (busy && frame && isCpu(frame.turn)) ? 0.8 : set.chk ? chalks[seat()] : 1;
+const chalkColor = () => cpu || (busy && frame && isCpu(frame.turn)) ? opp.chalk : CHALKS[(set.chalkC + (seat() ? 2 : 0)) % CHALKS.length];
+const angleNow = () => cueAngle(world, aim, spin, Math.max(0.07, elUser));
 
-function load(i) {
-  const s = SETUPS[i]; setup = i;
-  world = new World(table, feel, s.go().map((o, n) => makeBall(n, o[0], o[1], o[2], n ? SPEC.ballR : SPEC.cueR)));
-  hand = !!s.hand; aim = s.dir(); shots = 0; before = null; busy = false; strike = null; power = 0;
-  setSpin(...(s.spin || [0, 0])); syncMeshes(); ui(); aimDirty = true; poke(60);
+let store = { streak: 0, best: 0, won: 0, played: 0, high: 0, gold: false, game: null };
+try { store = { ...store, ...JSON.parse(localStorage.getItem('chalkup') || '{}') }; } catch {}
+const keep = () => { try { localStorage.setItem('chalkup', JSON.stringify(store)); } catch {} };
+const serial = () => {
+  if (mode === 'menu' || ended) return null;
+  const b = busy && before ? before : null;
+  return { kind, opp: opp?.id || '', frame: b ? b.frame : frame, chalks: b ? b.chalks : chalks, hand: b ? b.hand : hand, shots, visit: b ? b.visit : visit, balls: (b ? b.balls : world.balls).map(x => ({ ...x, fall: null })) };
+};
+const saveGame = () => { store.game = kind === 'prac' ? store.game : serial(); keep(); };
+
+function setTable(list) {
+  world = new World(table, feel, list.map((o, n) => makeBall(n, o[0], o[1], o[2], n ? SPEC.ballR : SPEC.cueR)));
+  busy = false; strike = null; power = 0; elUser = 0; cpu = null; ended = false; before = null; chalking = 0; wipeBall(); syncMeshes();
 }
-function shoot(p) {
-  if (busy || p < 0.03) return;
-  before = { balls: world.balls.map(b => ({ ...b })), aim, spin: { ...spin }, hand, shots };
-  busy = true; hand = false; shots++; shotDir = aim; shotPos = [cue().x, cue().y];
-  strike = { t: 0, p, speed: speedOf(p) }; aimDirty = true; say(''); ui(); poke(60);
+function load(i) { // practice
+  const s = SETUPS[i]; mode = 'play'; kind = 'prac'; opp = null; frame = null; shots = 0; chalks = [1, 1];
+  setTable(s.go()); hand = !!s.hand; aim = s.dir(); setSpin(...(s.spin || [0, 0])); ui(); aimDirty = true; poke(60);
 }
-const speedOf = p => 0.12 + 7.2 * Math.pow(p, 1.85);
+function rackUp() { setTable(SETUPS[0].go()); hand = true; aim = SETUPS[0].dir(); setSpin(0, 0); }
+function startMatch(k, reg, breaker = 0) {
+  mode = 'play'; kind = k; opp = reg; chalks = [1, 1]; visit = 0; shots = 0;
+  rackUp(); frame = newFrame(k === 'two' ? ['Player 1', 'Player 2'] : ['You', reg.name], breaker, !!set.blk);
+  saveGame(); nextTurn(true); ui(); aimDirty = true; poke(60);
+  const who = breaker ? `${frame.names[1]} to break.` : `${frame.names[0] === 'You' ? 'You' : 'Player 1'} to break. Drag the cue ball to place it.`;
+  say(who, reg && `${reg.name}: ${pick(reg.say.start)}`);
+}
+function resume(g) {
+  mode = 'play'; kind = g.kind; opp = REGULARS.find(r => r.id === g.opp) || null; frame = g.frame; chalks = g.chalks; shots = g.shots; visit = g.visit || 0;
+  setTable([]); world.balls = g.balls.map(b => ({ ...b })); hand = g.hand; syncMeshes(); setSpin(0, 0); aimAtNearest(); nextTurn(true); ui(); aimDirty = true; poke(60);
+}
+function toMenu() { if (mode === 'play') saveGame(); mode = 'menu'; cpu = null; busy = false; strike = null; topView = false; say(''); ui(); poke(60); }
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function aimAtNearest() { const c = cue(); let d = 9; for (const b of world.balls) if (b !== c && b.on) { const e = Math.hypot(b.x - c.x, b.y - c.y); if (e < d) { d = e; aim = Math.atan2(b.y - c.y, b.x - c.x); } } }
+
+function nextTurn(quiet) {
+  if (!frame || frame.over) return;
+  if (isCpu(frame.turn)) cpu = { gen: think(world, frame, opp), phase: 'think', t: 0, res: null };
+  else { cpu = null; if (kind === 'two' && !quiet) aimDirty = true; }
+}
+function runCpu(dt) {
+  cpu.t += dt; poke();
+  if (cpu.phase === 'think') {
+    const t0 = performance.now();
+    while (!cpu.res && performance.now() - t0 < 9) { const r = cpu.gen.next(); if (r.done) cpu.res = r.value; }
+    if (cpu.res && cpu.t > 0.9) {
+      const r = cpu.res; if (r.place) { const c = cue(); c.x = r.place.x; c.y = r.place.y; }
+      let d = r.aim - aim; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      hand = false; setSpin(0, r.vert); Object.assign(cpu, { phase: 'aim', t: 0, from: aim, by: d, p: clamp(powerFor(r.speed), 0.04, 1) });
+    }
+  } else if (cpu.phase === 'aim') {
+    const k = Math.min(1, cpu.t / 0.9), e = k * k * (3 - 2 * k); aim = cpu.from + cpu.by * e; if (k === 1) { cpu.phase = 'pull'; cpu.t = 0; }
+  } else {
+    const k = Math.min(1, cpu.t / 0.6); power = cpu.p * k * k * (3 - 2 * k); if (cpu.t > 0.75) { const p = cpu.p; shoot(p, true); }
+  }
+}
+
+function shoot(p, byCpu) {
+  if (busy || p < 0.03 || (!byCpu && !canPlay())) return;
+  const off = Math.hypot(spin.x, spin.y), lvl = level(), col = chalkColor(), mis = !byCpu && Math.random() < miscueRisk(off, lvl);
+  before = { balls: world.balls.map(b => ({ ...b })), aim, spin: { ...spin }, el: elUser, hand, shots, visit, chalks: [...chalks], marks: marks.map(m => ({ ...m })), frame: frame && { ...frame, colour: [...frame.colour] } };
+  strike = { t: 0, p, speed: speedOf(p), dir: aim, side: spin.x, vert: spin.y, el: angleNow(), mis, lvl, col };
+  if (mis) { // the tip slides off: weak, skewed, no spin to speak of
+    const s = Math.abs(spin.x) > 0.06 ? Math.sign(spin.x) : Math.random() < 0.5 ? -1 : 1;
+    strike.speed *= 0.22 + Math.random() * 0.2; strike.dir += s * (0.06 + Math.random() * 0.16); strike.side *= 0.2; strike.vert *= 0.1;
+  }
+  if (!byCpu && set.chk) chalks[seat()] = Math.max(0, chalks[seat()] - chalkWear(off, p) * (mis ? 2 : 1));
+  cpu = null; busy = true; hand = false; shots++; shotDir = strike.dir; shotPos = [cue().x, cue().y]; log = { first: null, potted: [], cueIn: false };
+  aimDirty = true; say(''); ui(); poke(60);
+}
+function contact() { // the moment the tip meets the ball
+  const s = strike, c = cue(), dx = Math.cos(aim), dy = Math.sin(aim), ce = Math.cos(s.el), se = Math.sin(s.el), a = spin.x, b = spin.y, m = Math.sqrt(1 - a * a - b * b);
+  const n = [-m * ce * dx + a * dy + b * se * dx, -m * ce * dy - a * dx + b * se * dy, m * se + b * ce];
+  world.events = []; world.strike(c, s.dir, s.speed, s.side, s.vert, s.el);
+  markBall(n, s.col, s.mis ? 0.9 : s.lvl); clothMark(c.x, c.y, s.col, s.lvl);
+  puff([c.x + n[0] * c.r, c.y + n[1] * c.r, c.r + n[2] * c.r], s.col, Math.round(4 + s.lvl * 16 * (0.4 + s.p)), 0.25);
+  if (s.mis) { miscueSound(); say('Miscue! Chalk up, or strike nearer the centre.'); }
+  else { burst(950, 1.1, 0.055, 0.25 + s.p * 0.8); tone(230, 0.08, 0.15 + s.p * 0.4); }
+}
 function retry() {
-  if (!before) return;
-  world.balls = before.balls.map(b => ({ ...b })); world.events = []; aim = before.aim; hand = before.hand; shots = before.shots; setSpin(before.spin.x, before.spin.y);
-  busy = false; strike = null; before = null; power = 0; syncMeshes(); say('Same shot again'); ui(); aimDirty = true; poke(60);
+  if (!before || kind !== 'prac') return;
+  const b = before; world.balls = b.balls.map(x => ({ ...x })); world.events = []; aim = b.aim; hand = b.hand; shots = b.shots; chalks = b.chalks; elUser = b.el;
+  busy = false; strike = null; before = null; power = 0; syncMeshes(); marks = b.marks; paintMarks(); setSpin(b.spin.x, b.spin.y); say('Same shot again'); ui(); aimDirty = true; poke(60);
+}
+function respot() { // cue ball back behind the line
+  const c = cue(); let y = 0; const free = v => world.balls.every(b => b === c || !b.on || Math.hypot(b.x + 0.68, b.y - v) > b.r + c.r + 0.002);
+  while (!free(y) && y < 0.4) y = y <= 0 ? -y + 0.03 : -y;
+  Object.assign(c, { x: -0.68, y, z: 0, on: true, fall: null }); hand = true; wipeBall();
 }
 function settle() {
-  busy = false; power = 0; setSpin(0, 0);            // every new shot starts from centre ball
+  busy = false; power = 0; elUser = 0; setSpin(0, 0);            // every new shot starts from centre ball
   const c = cue();
-  if (!c.on) {
-    let y = 0; const free = v => world.balls.every(b => b === c || !b.on || Math.hypot(b.x + 0.68, b.y - v) > b.r + c.r + 0.002);
-    while (!free(y) && y < 0.4) y = y <= 0 ? -y + 0.03 : -y;
-    Object.assign(c, { x: -0.68, y, z: 0, on: true, fall: null }); hand = true;
-    say('In-off. Drag the cue ball anywhere behind the line.');
-  } else if (!world.balls.some(b => b.on && b !== c)) say(`Table cleared in ${shots} shot${shots === 1 ? '' : 's'}`);
+  if (!frame) {
+    if (!c.on) { respot(); say('In-off. Drag the cue ball anywhere behind the line.'); }
+    else if (!world.balls.some(b => b.on && b !== c)) say(`Table cleared in ${shots} shot${shots === 1 ? '' : 's'}`);
+  } else {
+    const me = frame.turn, r = judge(frame, log, world.balls);
+    if (r.rerack) { rackUp(); say(r.msg); }
+    else {
+      if (r.pots) { visit += r.pots; if (!isCpu(me)) store.high = Math.max(store.high, visit); }
+      if (!c.on) respot();
+      hand = frame.hand;
+      if (frame.over) return finish();
+      if (frame.turn !== me) visit = 0;
+      let q = ''; if (isCpu(me)) { const k = r.foul ? 'foul' : r.pots ? 'pot' : 'miss'; if (Math.random() < { foul: 0.7, pot: 0.2, miss: 0.3 }[k]) q = pick(opp.say[k]); }
+      let m = r.msg; if (hand && !isCpu(frame.turn)) m += ' Drag the cue ball to place it.'; if (!m && kind === 'two' && frame.turn !== me) m = `${frame.names[frame.turn]} to play.`;
+      if (m || q) say(m, q && `${opp.name}: ${q}`);
+    }
+    if (!isCpu(frame.turn)) { const d = world.balls; if (!d[0].on) respot(); }
+    saveGame(); nextTurn();
+  }
   ui(); aimDirty = true; poke(60);
+}
+function finish() {
+  ended = true; const won = frame.winner === 0, i = REGULARS.indexOf(opp); let title, text = frame.reason, go;
+  if (kind === 'two') { title = `${frame.names[frame.winner]} wins`; go = 'Rack them up again'; }
+  else {
+    store.played++; if (won) store.won++;
+    title = won ? 'Your frame' : `${opp.name} wins`; text += ` “${pick(opp.say[won ? 'lose' : 'win'])}”`; go = 'Rematch';
+    if (kind === 'stay') {
+      if (won) {
+        store.streak++; store.best = Math.max(store.best, store.streak);
+        if (i === REGULARS.length - 1 && !store.gold) { store.gold = true; title = 'You’ve cleared the pub'; text += ' The Landlord hands over his brass-butted cue and gold chalk. They’re yours in Settings.'; }
+        else text += store.streak === 1 ? ' One down, four to go.' : ` That’s ${store.streak} on the trot.`;
+        go = `Next up: ${REGULARS[store.streak % REGULARS.length].name}`;
+      } else { text += store.streak ? ` Your run ends at ${store.streak}.` : ''; store.streak = 0; go = `Back in the queue: ${REGULARS[0].name}`; }
+    }
+  }
+  store.game = null; keep(); bell(); syncLook();
+  $('endT').textContent = title; $('endP').textContent = text; $('endGo').textContent = go; ui(); poke(60);
+  setTimeout(() => { if (ended) $('sEnd').classList.add('on'); }, 900);
+}
+$('endGo').onclick = () => { $('sEnd').classList.remove('on'); audio(); const last = frame; if (kind === 'stay') startMatch('stay', REGULARS[store.streak % REGULARS.length], last.winner === 0 ? 1 : 0); else startMatch(kind, opp, last.winner === 0 ? 1 : 0); };
+$('endMenu').onclick = () => { $('sEnd').classList.remove('on'); toMenu(); };
+
+// ---------- Chalk: dust, the cube, and marks on the cloth ----------
+const DN = 90, dustPos = new Float32Array(DN * 3).fill(9), dustV = [], dustGeo = new THREE.BufferGeometry(), dustCol = new Float32Array(DN * 3);
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3)); dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ size: 0.009, vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false, map: canvasTex(32, 32, g => { const r = g.createRadialGradient(16, 16, 1, 16, 16, 16); r.addColorStop(0, '#fff'); r.addColorStop(1, '#fff0'); g.fillStyle = r; g.fillRect(0, 0, 32, 32); }) }));
+dust.frustumCulled = false; world3.add(dust); let dustT = 0, dustI = 0;
+function puff(p, col, n, v) {
+  const c = new THREE.Color(col).lerp(new THREE.Color('#fff'), 0.25);
+  for (let i = 0; i < n; i++) {
+    const k = dustI++ % DN, a = Math.random() * 7, u = Math.random() * v; dustPos.set([p[0], p[1], p[2]], k * 3); c.toArray(dustCol, k * 3);
+    dustV[k] = [Math.cos(a) * u, Math.sin(a) * u, Math.random() * v * 0.9, 0.5 + Math.random() * 0.6];
+  }
+  dustT = 1.2; dustGeo.attributes.color.needsUpdate = true; poke();
+}
+function runDust(dt) {
+  dustT -= dt; poke();
+  for (let k = 0; k < DN; k++) { const v = dustV[k]; if (!v) continue; v[3] -= dt; if (v[3] <= 0) { dustPos[k * 3 + 2] = 9; dustV[k] = null; continue; } const f = Math.exp(-dt * 4); v[0] *= f; v[1] *= f; v[2] = v[2] * f - dt * 0.18; for (let j = 0; j < 3; j++) dustPos[k * 3 + j] += v[j] * dt; if (dustPos[k * 3 + 2] < 0.001) dustPos[k * 3 + 2] = 0.001; }
+  dustGeo.attributes.position.needsUpdate = true;
+}
+const smudges = [], smudgeTex = canvasTex(64, 64, g => { for (let i = 0; i < 260; i++) { const a = Math.random() * 7, d = Math.abs(Math.random() + Math.random() - 1) * 30; g.fillStyle = `rgba(255,255,255,${0.5 * (1 - d / 31)})`; g.fillRect(32 + Math.cos(a) * d, 32 + Math.sin(a) * d, 2, 2); } }); let smudgeI = 0;
+function clothMark(x, y, col, amount) {
+  const i = smudgeI++ % 24; let m = smudges[i];
+  if (!m) { m = smudges[i] = new THREE.Mesh(contactGeo, new THREE.MeshBasicMaterial({ map: smudgeTex, transparent: true, depthWrite: false })); m.position.z = 0.0008; world3.add(m); }
+  m.material.color.set(col); m.material.opacity = 0.15 + 0.4 * amount; m.position.x = x - Math.cos(aim) * 0.02; m.position.y = y - Math.sin(aim) * 0.02; m.rotation.z = Math.random() * 7; m.scale.setScalar(0.03 + Math.random() * 0.02);
+}
+const cubeMat = std({ roughness: 0.95 }), cubeG = new THREE.Group();
+{ const paper = std({ color: '#efe6d2', roughness: 0.8 }), body = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.022), cubeMat), band = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.0226, 0.0226), paper);
+  body.castShadow = true; body.position.x = 0.012; band.position.x = 0.0165; cubeG.add(body, band); cubeG.visible = false; world3.add(cubeG); }
+function chalkUp() { if (!canPlay() || !set.chk) return; $('sSpin').classList.remove('on'); chalking = 0.0001; audio(); squeak(); ui(); poke(60); }
+function runChalk(dt) {
+  const was = chalking; chalking += dt; poke();
+  const start = chalks[seat()]; chalks[seat()] = Math.max(start, Math.min(1, chalking / 0.8));
+  if (Math.floor(was / 0.12) !== Math.floor(chalking / 0.12)) { const p = cueG.position; puff([p.x, p.y, p.z], chalkColor(), 7, 0.1); }
+  if (chalking > 0.85) { chalks[seat()] = 1; chalking = 0; saveGame(); ui(); aimDirty = true; }
+  showChalk();
 }
 
 // ---------- Aim guide: runs the real physics ahead of the shot ----------
 function predict() {
   aimDirty = false;
-  const show = !busy && set.aim > 0;
+  const show = canPlay() && set.aim > 0;
   ghost.visible = false; lineAim.set([]); lineObj.set([]); lineCue.set([]);
   if (!show) return;
   const w = world.clone(), c = w.balls[0], path = [[c.x, c.y]], cp = [], op = [];
-  w.strike(c, aim, speedOf(power > 0.03 ? power : 0.42), spin.x, spin.y);
+  w.strike(c, aim, speedOf(power > 0.03 ? power : 0.42), spin.x, spin.y, angleNow());
   const cap = set.aim === 2 ? 0.34 : 0.1; let obj = null, cl = 0, ol = 0, ended = false;
   for (let i = 1; i < 9000; i++) {
     if (!w.step()) break;
@@ -371,14 +553,45 @@ function sounds(ev) {
   }
 }
 
+const squeak = () => { for (let i = 0; i < 4; i++) burst(2300 + (i % 2) * 700, 5, 0.12, 0.3, 'bandpass', i * 0.15); };
+const miscueSound = () => { burst(3800, 3, 0.07, 1.1); tone(1500, 0.05, 0.3); tone(900, 0.09, 0.2, 0.02); };
+const bell = () => { for (const [f, d] of [[1240, 0], [1240, 0.28]]) { tone(f, 0.9, 0.22, d); tone(f * 2.76, 0.4, 0.07, d); } };
+
 // ---------- Interface ----------
 let msgT;
-function say(t) { const m = $('msg'); clearTimeout(msgT); if (!t) return m.classList.remove('on'); m.textContent = t; m.classList.add('on'); msgT = setTimeout(() => m.classList.remove('on'), 4200); }
+function say(t, quote) {
+  const m = $('msg'); clearTimeout(msgT); if (!t && !quote) return m.classList.remove('on');
+  m.replaceChildren(t || ''); if (quote) { const q = document.createElement('q'); q.textContent = quote; m.append(q); }
+  m.style.top = $('hud').getBoundingClientRect().bottom + 8 + 'px'; m.classList.add('on'); msgT = setTimeout(() => m.classList.remove('on'), quote ? 5000 : 4200);
+}
+const pip = (c, gone) => { const i = document.createElement('i'); i.style.background = c === 'black' ? '#000' : COL[c]; if (gone) i.className = 'gone'; return i; };
 function ui() {
-  document.body.classList.toggle('busy', busy);
-  $('bView').textContent = topView ? 'Cue view' : 'Top view'; $('bRetry').disabled = !before;
-  $('tray').replaceChildren(...world.balls.filter(b => !b.on && !b.fall && b.kind !== 'cue').map(b => { const i = document.createElement('i'); i.style.background = b.kind === 'black' ? '#000' : COL[b.kind]; return i; }));
-  setPower(power);
+  const B = document.body.classList; B.toggle('busy', !canPlay()); B.toggle('topv', topView); B.toggle('menu', mode === 'menu'); B.toggle('match', !!frame && mode !== 'menu');
+  $('bView').textContent = topView ? 'Cue view' : 'Top view'; $('bRetry').disabled = !before; $('bRetry').hidden = kind !== 'prac'; $('bMenu').textContent = kind === 'prac' ? 'Shots' : 'Menu';
+  $('tray').replaceChildren(...world.balls.filter(b => !b.on && !b.fall && b.kind !== 'cue').map(b => pip(b.kind)));
+  if (frame) for (const i of [0, 1]) {
+    const el = $('p' + i), col = frame.colour[i], on = frame.turn === i && !frame.over; el.classList.toggle('on', on);
+    el.querySelector('b').textContent = frame.names[i]; el.querySelector('em').textContent = on && frame.shots > 1 ? '2 shots' : on && cpu ? 'Thinking' : '';
+    const d = el.querySelector('.dots'), n = col ? leftOf(world.balls, col) : 0;
+    if (!col) { const s = document.createElement('span'); s.textContent = frame.isBreak ? 'Ready to break' : 'Open table'; d.replaceChildren(s); }
+    else if (!n) { const s = document.createElement('span'); s.textContent = 'On the black'; d.replaceChildren(pip('black'), s); }
+    else d.replaceChildren(...Array.from({ length: 7 }, (_, k) => pip(col, k >= n)));
+  }
+  if (mode === 'menu') home(); else drawFine();
+  setPower(power); showChalk();
+}
+function home() {
+  const g = store.game, r = $('mResume'), n = REGULARS[store.streak % REGULARS.length]; r.hidden = !g;
+  if (g) r.textContent = g.kind === 'two' ? 'Carry on: two players' : `Carry on against ${REGULARS.find(x => x.id === g.opp)?.name}`;
+  $('mStayN').textContent = store.streak ? `${store.streak} on the trot. Next up: ${n.name}` : `Beat all five regulars in a row. First up: ${n.name}`;
+  $('stats').textContent = store.played ? `Won ${store.won} of ${store.played}. Best run ${store.best}. Most potted in a visit ${store.high}.` : '';
+}
+const mix = new THREE.Color();
+function showChalk() {
+  const l = set.chk ? chalks[seat()] : 1; document.body.style.setProperty('--chalk', CHALKS[(set.chalkC + (seat() ? 2 : 0)) % CHALKS.length]);
+  $('lvl').firstElementChild.style.transform = `scaleX(${l})`; $('chalk').classList.toggle('low', l < 0.4); $('chalk').setAttribute('aria-label', `Chalk the cue. ${Math.round(l * 100)}% left`);
+  mix.set(chalkColor()); tipMat.color.set('#6b4630').lerp(mix, Math.min(1, level() * 1.15)); cubeMat.color.copy(mix);
+  $('safe').style.width = $('safe').style.height = safeRadius(l) * 100 + '%'; $('chalk').hidden = $('chalk2').hidden = !set.chk;
 }
 function setPower(p) {
   power = p; const H = $('pow').clientHeight - 50;
@@ -389,7 +602,10 @@ function setSpin(x, y) {
   spin = { x, y };
   for (const d of [$('dot'), $('bigDot')]) { d.style.left = 50 + x * 50 + '%'; d.style.top = 50 - y * 50 + '%'; }
   const v = y > 0.3 ? 'Strong follow' : y > 0.08 ? 'Follow' : y < -0.3 ? 'Deep screw' : y < -0.08 ? 'Stun and screw' : '', s = Math.abs(x) > 0.08 ? (Math.abs(x) > 0.3 ? 'heavy ' : 'a touch of ') + (x > 0 ? 'right' : 'left') + ' side' : '';
-  const t = v && s ? `${v}, ${s}` : v || s || 'Centre ball'; $('spinName').textContent = t[0].toUpperCase() + t.slice(1);
+  const t = v && s ? `${v}, ${s}` : v || s || 'Centre ball', risk = miscueRisk(Math.hypot(x, y), level()), n = $('spinName'), sm = document.createElement('small');
+  sm.textContent = risk ? `Outside your chalk: ${Math.round(risk * 100)}% chance of a miscue` : 'Safe with the chalk you have';
+  n.replaceChildren(t[0].toUpperCase() + t.slice(1), sm); n.classList.toggle('risk', risk > 0);
+  $('fEl').value = Math.round(elUser * 57.3); $('oEl').textContent = elUser ? `${Math.round(elUser * 57.3)}°` : 'Flat'; showChalk();
   aimDirty = true; poke();
 }
 const drag = (el, down, move, up) => {
@@ -401,7 +617,7 @@ const drag = (el, down, move, up) => {
 };
 // Power: pull down, let go to shoot, push back to the top to cancel
 { let y0 = 0, live = false;
-  drag($('pow'), e => { live = !busy; y0 = e.clientY; }, e => { if (live && !busy) { setPower(clamp((e.clientY - y0) / ($('pow').clientHeight - 50), 0, 1)); aimDirty = true; poke(); } },
+  drag($('pow'), e => { live = canPlay(); y0 = e.clientY; }, e => { if (live && canPlay()) { setPower(clamp((e.clientY - y0) / ($('pow').clientHeight - 50), 0, 1)); aimDirty = true; poke(); } },
     (e, ok) => { if (!live) return; live = false; const p = power; if (ok && p >= 0.03) shoot(p); else { setPower(0); aimDirty = true; poke(); } }); }
 // Fine aim
 let fineOff = 0;
@@ -417,25 +633,44 @@ function drawFine() {
   }
   g.fillStyle = '#f7c52d'; g.fillRect(w / 2 - 1.5, 5, 3, h - 10);
 }
-function turn(d) { if (busy) return; aim += d; aimDirty = true; poke(); }
+function turn(d) { if (!canPlay()) return; aim += d; aimDirty = true; poke(); }
 // Spin picker
-$('spin').onclick = () => { if (!busy) open('sSpin'); };
+$('spin').onclick = () => { if (canPlay()) { setSpin(spin.x, spin.y); open('sSpin'); } };
 { const go = e => { const r = $('big').getBoundingClientRect(); setSpin((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); }; drag($('big'), go, go, () => {}); }
 $('spin0').onclick = () => setSpin(0, 0);
 const open = id => { $(id).classList.add('on'); audio(); };
 document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-close]')) s.classList.remove('on'); }));
-$('bSetup').onclick = () => open('sSetup'); $('bTable').onclick = () => open('sTable');
+$('chalk').onclick = chalkUp; $('chalk2').onclick = chalkUp;
+$('fEl').oninput = e => { elUser = e.target.value / 57.3; setSpin(spin.x, spin.y); };
+$('bMenu').onclick = () => kind === 'prac' ? open('sPrac') : toMenu(); $('bSet').onclick = $('mSet').onclick = () => open('sTable'); $('mHelp').onclick = () => open('sHelp');
 $('bRetry').onclick = retry; $('bView').onclick = () => { topView = !topView; ui(); poke(90); };
-SETUPS.forEach((s, i) => { const b = document.createElement('button'), n = document.createElement('small'); b.textContent = s.name; n.textContent = s.note; b.append(n); b.onclick = () => { $('sSetup').classList.remove('on'); load(i); if (s.hand) say('Drag the cue ball to place it behind the line'); }; $('setups').append(b); });
+const item = (list, name, note, go) => { const b = document.createElement('button'); b.textContent = name; if (note) { const n = document.createElement('small'); n.textContent = note; b.append(n); } b.onclick = () => { b.closest('.sheet').classList.remove('on'); audio(); go(); }; $(list).append(b); };
+SETUPS.forEach((s, i) => item('setups', s.name, s.note, () => { load(i); if (s.hand) say('Drag the cue ball to place it behind the line'); }));
+item('setups', 'Main menu', '', toMenu);
+REGULARS.forEach(r => item('regs', r.name, r.note, () => startMatch('one', r)));
+$('mResume').onclick = () => { audio(); if (store.game) resume(store.game); };
+$('mStay').onclick = () => { audio(); startMatch('stay', REGULARS[store.streak % REGULARS.length]); };
+$('mPick').onclick = () => open('sPick'); $('mPrac').onclick = () => open('sPrac'); $('mTwo').onclick = () => { audio(); startMatch('two', null); };
+const SEGS = [['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
 const SL = { fCloth: ['cloth', 'oCloth', ['Slow', 'Pub normal', 'Fast']], fCush: ['cush', 'oCush', ['Dead', 'Pub normal', 'Lively']], fSpin: ['spin', 'oSpin', ['Less', 'Pub normal', 'More']], fPock: ['pock', 'oPock', ['Tighter', 'Pub normal', 'Bigger']] };
 function syncSet() {
   for (const id in SL) { const [k, o, n] = SL[id], d = set[k] - 5; $(id).value = set[k]; $(o).textContent = d === 0 ? n[1] : `${n[d < 0 ? 0 : 2]} ${Math.abs(d)}`; }
-  for (const [id, k] of [['segAim', 'aim'], ['segSnd', 'snd']]) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === set[k]));
+  for (const [id, k] of SEGS) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === set[k]));
 }
-function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); aimDirty = true; poke(); }
+function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; ui(); aimDirty = true; poke(); }
 for (const id in SL) $(id).oninput = e => { set[SL[id][0]] = +e.target.value; changed(id === 'fPock'); };
-for (const [id, k] of [['segAim', 'aim'], ['segSnd', 'snd']]) $(id).onclick = e => { const b = e.target.closest('button'); if (b) { set[k] = +b.dataset.v; changed(); audio(); } };
-$('defaults').onclick = () => { set = { ...DEF, aim: set.aim, snd: set.snd }; changed(true); };
+for (const [id, k] of SEGS) $(id).onclick = e => { const b = e.target.closest('button'); if (b) { set[k] = +b.dataset.v; changed(); audio(); } };
+$('defaults').onclick = () => { for (const k of ['cloth', 'cush', 'spin', 'pock']) set[k] = DEF[k]; changed(true); };
+
+const SW = [['swChalk', 'chalkC', CHALKS, 6, 'Chalk'], ['swCue', 'cueC', CUES, 4, 'Cue'], ['swCloth', 'clothC', CLOTHS, 9, 'Cloth']];
+function syncLook() { // colours; the last chalk and cue are won from The Landlord
+  for (const [id, k, list, locked, name] of SW) $(id).replaceChildren(...list.map((c, i) => {
+    const b = document.createElement('button'); b.style.background = Array.isArray(c) ? `linear-gradient(90deg,${c[0]} 55%,${c[1]} 55%)` : c; b.setAttribute('aria-pressed', set[k] === i); b.setAttribute('aria-label', `${name} ${i + 1}`);
+    b.disabled = i === locked && !store.gold; b.onclick = () => { set[k] = i; save(); syncLook(); ui(); aimDirty = true; poke(); if (k === 'clothC') paintCloth(); }; return b;
+  }));
+  $('lock').hidden = store.gold;
+  const [a, b] = CUES[set.cueC] || CUES[0]; shaftMat.color.set(a); buttMat.color.set(b); buttMat.metalness = set.cueC === 4 ? 0.8 : 0; buttMat.needsUpdate = true;
+}
 
 // Dragging on the table
 const ray = new THREE.Raycaster(), v2 = new THREE.Vector2(), v3 = new THREE.Vector3();
@@ -444,16 +679,16 @@ function toTable(e, z) {
   v2.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(v2, cam);
   const o = ray.ray.origin, d = ray.ray.direction; if (d.y > -0.01) return null; const t = (z - o.y) / d.y; return [o.x + d.x * t, -(o.z + d.z * t)];
 }
-{ let mode = '', lx = 0, ly = 0, sx = 0, sy = 0, t0 = 0, la = 0, moved = false;
+{ let grab = '', lx = 0, ly = 0, sx = 0, sy = 0, t0 = 0, la = 0, moved = false;
   const angle = e => { const c = toScreen(cue().x, cue().y, cue().r); return Math.atan2(-(e.clientY - c[1]), e.clientX - c[0]); };
   drag(view, e => {
-    lx = sx = e.clientX; ly = sy = e.clientY; t0 = performance.now(); moved = false; mode = busy ? '' : 'aim'; la = angle(e);
-    if (!busy && hand) { const c = toScreen(cue().x, cue().y, cue().r); if (Math.hypot(e.clientX - c[0], e.clientY - c[1]) < 44) mode = 'place'; }
+    lx = sx = e.clientX; ly = sy = e.clientY; t0 = performance.now(); moved = false; grab = canPlay() ? 'aim' : ''; la = angle(e);
+    if (canPlay() && hand) { const c = toScreen(cue().x, cue().y, cue().r); if (Math.hypot(e.clientX - c[0], e.clientY - c[1]) < 44) grab = 'place'; }
   }, e => {
     if (Math.hypot(e.clientX - sx, e.clientY - sy) > 7) moved = true;
-    if (!mode || busy) return;
+    if (!grab || !canPlay()) return;
     const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
-    if (mode === 'place') {
+    if (grab === 'place') {
       const p = toTable(e, cue().r); if (!p) return; const c = cue();
       const x = clamp(p[0], -HL + c.r + 0.002, BAULK - 0.001), y = clamp(p[1], -HW + c.r + 0.002, HW - c.r - 0.002);
       if (world.balls.every(b => b === c || !b.on || Math.hypot(b.x - x, b.y - y) > b.r + c.r + 0.001)) { c.x = x; c.y = y; aimDirty = true; poke(20); }
@@ -465,7 +700,7 @@ function toTable(e, z) {
       turn(-dx * 0.0011 * clamp(0.45 + Math.abs(dx) / 7, 0.45, 2.6)); camH = clamp(camH + dy * 0.0016, 0.13, 0.95); poke(20);
     }
   }, (e, ok) => {
-    if (!ok || moved || mode !== 'aim' || busy || performance.now() - t0 > 350) return;
+    if (!ok || moved || grab !== 'aim' || !canPlay() || performance.now() - t0 > 350) return;
     let best = 40, hit = null; // tap a ball to line up on it
     for (const b of world.balls) if (b.on && b !== cue()) { const s = toScreen(b.x, b.y, b.r), d = Math.hypot(e.clientX - s[0], e.clientY - s[1]); if (d < best) { best = d; hit = b; } }
     if (hit) { aim = Math.atan2(hit.y - cue().y, hit.x - cue().x); aimDirty = true; poke(40); }
@@ -480,13 +715,16 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 // ---------- Camera ----------
 const cp = new THREE.Vector3(0, 2, 1), ct = new THREE.Vector3(), cu = new THREE.Vector3(0, 1, 0);
 const gp = new THREE.Vector3(), gt = new THREE.Vector3(), gu = new THREE.Vector3();
-let snap = true, gf = 46, camAim = 0;
+let snap = true, gf = 46, camAim = 0, orbit = 2.2; const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 function camera(dt) {
   const W = innerWidth, H = innerHeight, tall = H > W * 1.05;
   const near = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
-  if (topView) {
+  if (mode === 'menu') { // slow drift round the table behind the menu
+    const a = orbit, r = tall ? 2.1 : 1.7; gf = tall ? 50 : 42; gu.set(0, 1, 0); gp.set(Math.cos(a) * r, 0.95, Math.sin(a) * r); gt.set(0, tall ? -0.12 : -0.05, 0);
+  } else if (topView) {
     gf = 30; const TL = SPEC.L + 0.29, TW = SPEC.W + 0.29, t2 = Math.tan(gf * Math.PI / 360);
-    const top = tall ? 92 : 58, bot = tall ? 100 : 84, sideR = tall ? 72 : 76, sideL = tall ? 4 : 92, w = W - sideL - sideR, h = H - top - bot;
+    // Centred between the buttons and the controls. On a phone the power bar may cover a little of the wood, never the cushion.
+    const top = $('hud').getBoundingClientRect().bottom + (tall ? 12 : 4), bot = H - $('spin').getBoundingClientRect().top + 8, sideR = tall ? 32 : 92, sideL = sideR, w = W - sideL - sideR, h = H - top - bot;
     const mpp = Math.max((tall ? TW : TL) / w, (tall ? TL : TW) / h), dist = mpp * H / 2 / t2;
     const ox = (sideL + w / 2 - W / 2) * mpp, oy = (top + h / 2 - H / 2) * mpp;
     if (tall) { gt.set(oy, 0, -ox); gu.set(1, 0, 0); } else { gt.set(-ox, 0, -oy); gu.set(0, 0, -1); }
@@ -494,10 +732,10 @@ function camera(dt) {
     gp.copy(gt); gp.y = dist;
   } else {
     const a = busy ? shotDir : aim, b = busy ? { x: shotPos[0], y: shotPos[1] } : cue();
-    camAim += near(camAim, a) * (snap ? 1 : 1 - Math.exp(-dt * 16));
-    const c = Math.cos(camAim), s = Math.sin(camAim), lift = camLift, h = camH + lift * 0.62, back = 0.52 + camH * 0.75 + lift * 0.5;
+    camAim += near(camAim, a) * (snap ? 1 : 1 - Math.exp(-dt * (cpu ? 5 : 16)));
+    const c = Math.cos(camAim), s = Math.sin(camAim), lift = camLift, h = camH + lift * 0.62, back = 0.52 + camH * 0.75 + lift * 0.5, over = busy ? 0 : 0.0238 + back * Math.tan(cueEl) + 0.13;
     gf = tall ? 56 : 42; gu.set(0, 1, 0);
-    gp.set(b.x - c * back, h, -(b.y - s * back));
+    gp.set(b.x - c * back, Math.max(h, over), -(b.y - s * back));     // stay above a raised cue
     const ahead = 0.42 - lift * 0.05; gt.set(b.x + c * ahead, 0.0, -(b.y + s * ahead));
     if (tall) gt.y -= 0.04 + camH * 0.12;
   }
@@ -517,7 +755,7 @@ let last = 0, acc = 0;
 function advance(dt) {
   if (strike) {
     strike.t += dt; if (strike.t < 0.07) return;
-    if (!strike.done) { strike.done = true; world.events = []; world.strike(cue(), aim, strike.speed, spin.x, spin.y); burst(950, 1.1, 0.055, 0.25 + strike.p * 0.8); tone(230, 0.08, 0.15 + strike.p * 0.4); acc = 0; }
+    if (!strike.done) { strike.done = true; contact(); acc = 0; }
   }
   if (!busy || !strike?.done) return;
   acc += dt; const from = world.balls.map(b => [b.wx, b.wy, b.wz]); let going = true;
@@ -526,45 +764,50 @@ function advance(dt) {
     const w = from[i]; ax.set((b.wx + w[0]) / 2, (b.wy + w[1]) / 2, (b.wz + w[2]) / 2); const l = ax.length();
     if (l > 1e-4) meshes[i].quaternion.premultiply(q.setFromAxisAngle(ax.multiplyScalar(1 / l), l * dt));
   });
-  if (world.events.length) { const potted = world.events.some(e => e.t === 'down'); sounds(world.events); world.events = []; if (potted) ui(); }
+  if (world.events.length) { const potted = world.events.some(e => e.t === 'down'); readShot(world.events, cue(), log); sounds(world.events); world.events = []; if (potted) ui(); }
   if (!going) { strike = null; settle(); }
 }
 function draw() {
   world.balls.forEach((b, i) => { const m = meshes[i]; m.visible = b.on || !!b.fall; m.position.set(b.x, b.y, b.r + b.z); const s = contacts[i]; s.visible = b.on; s.position.x = b.x; s.position.y = b.y; });
   const c = cue(), pull = strike ? strike.p * Math.max(0, 1 - strike.t / 0.07) : power;
-  cueG.visible = !busy || (strike && strike.t < 0.45);
+  cueG.visible = mode !== 'menu' && !ended && (cpu ? cpu.phase !== 'think' : !busy || (strike && strike.t < 0.45));
   if (cueG.visible) {
-    const follow = strike ? Math.min(0.05, Math.max(0, strike.t - 0.07) * 0.5) : 0, gap = strike ? pull * 0.24 - follow : 0.012 + pull * 0.24, el = 0.07;
+    const follow = strike ? Math.min(0.05, Math.max(0, strike.t - 0.07) * 0.5) : 0, gap = strike ? pull * 0.24 - follow : 0.012 + pull * 0.24 + (chalking ? 0.05 : 0), el = cueEl, ce = Math.cos(el), se = Math.sin(el);
     const d = c0(c), px = Math.sin(aim), py = -Math.cos(aim), R = c.r, back = R * Math.sqrt(1 - spin.x ** 2 - spin.y ** 2) + gap;
-    cueG.position.set(d[0] - Math.cos(aim) * back + px * spin.x * R, d[1] - Math.sin(aim) * back + py * spin.x * R, R + spin.y * R + gap * el);
+    const out = back * ce - spin.y * R * se; // the cue always points through the chosen spot on the ball
+    cueG.position.set(d[0] - Math.cos(aim) * out + px * spin.x * R, d[1] - Math.sin(aim) * out + py * spin.x * R, R + spin.y * R * ce + back * se);
     cueG.rotation.set(0, 0, 0); cueG.rotateZ(aim); cueG.rotateY(el);
   }
-  halo.visible = hand && !busy; halo.position.x = c.x; halo.position.y = c.y;
-  renderer.render(scene, cam);
+  cubeG.visible = !!chalking;
+  if (chalking) { cubeG.position.copy(cueG.position); cubeG.rotation.copy(cueG.rotation); cubeG.rotateX(Math.sin(chalking * 24) * 0.9); cubeG.rotateZ(Math.sin(chalking * 17) * 0.14); }
+  halo.visible = hand && canPlay(); halo.position.x = c.x; halo.position.y = c.y;
+  if (!window.__noDraw) renderer.render(scene, cam);
 }
 const c0 = c => busy ? shotPos : [c.x, c.y];
-function frame(t) {
-  requestAnimationFrame(frame);
+function frameLoop(t) {
+  requestAnimationFrame(frameLoop);
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
   tick(dt);
 }
 function tick(dt) {
   if (busy) { advance(dt); poke(); }
-  const lt = busy && strike && strike.t > 0.25 ? 1 : 0; if (Math.abs(lt - camLift) > 0.002) { camLift += (lt - camLift) * (1 - Math.exp(-dt * 2.6)); poke(); }
+  if (cpu && mode !== 'menu') runCpu(dt);
+  if (chalking) runChalk(dt);
+  if (dustT > 0) runDust(dt);
+  if (mode === 'menu' && !still) { orbit += dt * 0.05; poke(); }
+  const lt = cpu || (busy && strike && strike.t > 0.25) ? 1 : 0; if (Math.abs(lt - camLift) > 0.002) { camLift += (lt - camLift) * (1 - Math.exp(-dt * 2.6)); poke(); }
   if (dirty <= 0 && !aimDirty) return;
   dirty--; if (aimDirty) predict();
+  if (!busy && mode !== 'menu') { const e = angleNow(), d = e - cueEl; cueEl += d * (1 - Math.exp(-dt * (d > 0 ? 30 : 9))); if (Math.abs(d) > 0.002) poke(); else cueEl = e; }
   camera(dt); draw();
 }
 
 // ---------- Start, keeping the table if the page reloads itself ----------
-syncSet();
-load(0);
+syncSet(); syncLook(); paintMarks();
+setTable(SETUPS[0].go());
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ v: 1, balls: (busy && before ? before.balls : world.balls).map(b => ({ ...b, fall: null })), aim, spin, hand: busy && before ? before.hand : hand, shots, topView }));
-const boot = d => {
-  if (d?.v === 1 && Array.isArray(d.balls) && d.balls.length) { world.balls = d.balls; aim = d.aim; hand = d.hand; shots = d.shots; topView = d.topView; setSpin(d.spin.x, d.spin.y); syncMeshes(); ui(); }
-  resize(); say('Drag to aim, pull the power bar and let go');
-};
+hot?.snapshot?.(() => ({ v: 4, game: serial(), topView }));
+const boot = d => { if (d?.v === 4 && d.game?.balls?.length) { topView = !!d.topView; resume(d.game); } ui(); resize(); };
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
-if (!window.__noLoop) requestAnimationFrame(frame);
-window.pool = { tick, load, predict, screen: () => toScreen(cue().x, cue().y, cue().r), shoot, setSpin, get world() { return world; }, get busy() { return busy; }, set aim(a) { aim = a; aimDirty = true; }, get aim() { return aim; } };
+if (!window.__noLoop) requestAnimationFrame(frameLoop);
+window.pool = { zoom(b) { const p = b ? cueG.position : meshes[0].position; cam.position.set(p.x - 0.16, 0.12, -p.y + 0.1); cam.up.set(0, 1, 0); cam.fov = 24; cam.lookAt(p.x, p.z, -p.y); cam.updateProjectionMatrix(); renderer.render(scene, cam); }, cam, think, tick, load, shoot, setSpin, startMatch, toMenu, resume, chalkUp, REGULARS, serial, get world() { return world; }, get busy() { return busy; }, get cpu() { return cpu; }, get frame() { return frame; }, get ended() { return ended; }, get chalks() { return chalks; }, set aim(a) { aim = a; aimDirty = true; }, get aim() { return aim; }, set hand(h) { hand = h; } };

@@ -2,7 +2,7 @@
 
 A UK pub pool game for phones and computers, with realistic ball physics and spin. By Samderverse.
 
-Prototype 2: practice table only. No rules, opponents or online play yet.
+Play five pub regulars, winner stays on, two players on one phone, or practice.
 
 ## Put it live
 
@@ -13,8 +13,13 @@ There is no build step. Opening `index.html` straight from a folder won't work, 
 
 ## Files
 
-- `index.html`: page, buttons and menus
-- `main.js`: 3D table, controls, camera, sound and set-ups
+- `index.html`: page, menus and scoreboard
+- `main.js`: 3D table, controls, camera, sound, chalk effects and game flow
 - `physics.js`: table and ball sizes, ball movement, spin, cushions and pockets
+- `cue.js`: power, chalk wear, miscues and cue angle
+- `rules.js`: pub rules
+- `ai.js`: the five regulars and how they choose shots
 - `three.module.min.js`: Three.js 0.170.0, the 3D library (MIT, see `three-LICENSE.txt`)
 - `manifest.json`, `icon-*.png`: home screen name and icon
+
+Scores and settings are saved on each player's own device.

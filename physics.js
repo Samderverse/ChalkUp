@@ -53,12 +53,13 @@ export class World {
   moving() { return this.balls.some(b => b.fall || (b.on && isMoving(b))); }
 
   // dir: aim angle. speed: m/s for a centre hit. side/vert: tip offset as a fraction of the ball radius.
-  strike(b, dir, speed, side, vert) {
-    const dx = Math.cos(dir), dy = Math.sin(dir);
+  // el: cue elevation. Hitting down with side tilts the spin axis along the shot, which is what makes a ball swerve.
+  strike(b, dir, speed, side, vert, el = 0) {
+    const dx = Math.cos(dir), dy = Math.sin(dir), ce = Math.cos(el), se = Math.sin(el);
     const v = speed * 1.3 / (1.3 + 2.5 * (side * side + vert * vert));
     const k = 2.5 * v / b.r;
-    b.vx = v * dx; b.vy = v * dy;
-    b.wx = -k * vert * dy; b.wy = k * vert * dx; b.wz = k * side;
+    b.vx = v * ce * dx; b.vy = v * ce * dy;
+    b.wx = k * (side * se * dx - vert * dy); b.wy = k * (side * se * dy + vert * dx); b.wz = k * side * ce;
   }
 
   step() {

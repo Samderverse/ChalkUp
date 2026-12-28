@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Chalk Up</title>
-<meta name="claude:search" content="Chalk Up is a 3D pool practice game on a UK pub table with reds, yellows and a black. Drag to aim, set spin on the cue ball, pull the power bar and let go to shoot. Billiards simulator with realistic ball physics, a cue view and an overhead view, for phones and computers. Also called English 8-ball or blackball.">
+<meta name="claude:search" content="Chalk Up is a 3D pool game on a UK pub table with reds, yellows and a black. Play frames against five pub regulars, pass the phone for two players, or practise set shots. Drag to aim, set spin, keep your cue chalked, pull the power bar and let go. Realistic ball physics, dark cosy pub look. Also called English 8-ball or blackball.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1a0c0d">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,6 +19,7 @@
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--ink);font:500 16px/1.4 Figtree,system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 canvas{display:block}
 button{font:700 15px/1 Figtree,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px;touch-action:manipulation}
+[hidden]{display:none!important}
 button:active{background:#54201f}button:disabled{opacity:.4}
 :focus-visible{outline:3px solid var(--yel);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -27,64 +28,116 @@ button:active{background:#54201f}button:disabled{opacity:.4}
 <body>
 <style>
 #view{position:fixed;inset:0;touch-action:none}
-#top{position:fixed;top:calc(8px + var(--t));left:calc(10px + var(--l));right:calc(10px + var(--r));display:flex;gap:8px;pointer-events:none}
-#top button{pointer-events:auto;flex:1;max-width:130px;padding:0 6px}
-#tray{position:fixed;top:calc(60px + var(--t));left:calc(12px + var(--l));display:flex;gap:4px;pointer-events:none}
-#tray i{width:14px;height:14px;border-radius:50%;box-shadow:inset -2px -2px 3px #0006}
-#msg{position:fixed;top:calc(84px + var(--t));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);background:#1a0c0de8;border-radius:12px;padding:9px 14px;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
-#msg.on{opacity:1}
+#hud{position:fixed;top:calc(8px + var(--t));left:calc(10px + var(--l));right:calc(10px + var(--r));pointer-events:none}
+#top{display:flex;gap:8px}#top button{pointer-events:auto;flex:1;max-width:130px;padding:0 6px}
+#score{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;max-width:544px}.match #score{display:grid}
+.pl{background:#351416e6;border:2px solid transparent;border-radius:12px;padding:5px 10px 7px;opacity:.72}
+.pl.on{border-color:var(--yel);opacity:1}
+.pl p{margin:0;display:flex;justify-content:space-between;gap:6px;font-weight:700;font-size:14px;line-height:1.35}
+.pl p b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pl p em{font-style:normal;color:var(--yel);white-space:nowrap}
+.dots{display:flex;gap:4px;height:12px;margin-top:3px;align-items:center}
+.dots i{width:12px;height:12px;border-radius:50%;box-shadow:inset -2px -2px 3px #0006}.dots i.gone{background:none!important;box-shadow:inset 0 0 0 1.5px #d3b9a466}
+.dots span{font-size:13px;line-height:1;color:var(--dim)}
+@media(orientation:landscape) and (max-height:520px){#hud{display:flex;gap:8px;align-items:flex-start}#top{flex:1}#score{flex:1.2;margin-top:0}}
+#tray{margin-top:8px}.match #tray{display:none}
+#msg{position:fixed;top:0;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);background:#1a0c0df0;border-radius:12px;padding:9px 14px;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none;z-index:2}
+#msg.on{opacity:1}#msg q{quotes:none;display:block;color:var(--yel);font:600 18px/1.25 Rokkitt,Georgia,serif}
 </style>
 <div id="view" aria-label="Pool table. Drag to aim."></div>
-<div id="top">
-  <button id="bView">Top view</button><button id="bRetry" disabled>Retry</button><button id="bSetup">Set up</button><button id="bTable">Table</button>
+<div id="hud">
+  <div id="top"><button id="bMenu">Menu</button><button id="bView">Top view</button><button id="bRetry" disabled>Retry</button><button id="bSet">Settings</button></div>
+  <div id="score"><div class="pl" id="p0"><p><b></b><em></em></p><div class="dots"></div></div><div class="pl" id="p1"><p><b></b><em></em></p><div class="dots"></div></div></div>
+  <div id="tray" class="dots" aria-label="Balls potted"></div>
 </div>
-<div id="tray" aria-label="Balls potted"></div>
 <div id="msg" role="status"></div>
 <style>
-#spin{position:fixed;left:calc(12px + var(--l));bottom:calc(14px + var(--b));width:72px;height:72px;min-height:0;padding:0;border-radius:50%;background:radial-gradient(circle at 36% 30%,#fff,#f3ead8 55%,#b9a88e);border:0;box-shadow:0 0 0 3px #1a0c0d99}
+#spin,#chalk{position:fixed;padding:0;min-height:0;border:0}
+#spin{left:calc(12px + var(--l));bottom:calc(14px + var(--b));width:72px;height:72px;border-radius:50%;background:radial-gradient(circle at 36% 30%,#fff,#f3ead8 55%,#b9a88e);box-shadow:0 0 0 3px #1a0c0d99}
 .dot{position:absolute;width:16px;height:16px;margin:-8px;border-radius:50%;background:var(--red);left:50%;top:50%;pointer-events:none}
-#fine{position:fixed;left:calc(100px + var(--l));right:calc(78px + var(--r));bottom:calc(22px + var(--b));height:56px;border-radius:14px;touch-action:none;background:var(--panel);border:1px solid var(--line);overflow:hidden;max-width:520px;margin:auto}
+#chalk{left:calc(94px + var(--l));bottom:calc(22px + var(--b));width:56px;height:56px;border-radius:9px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+#cube{position:absolute;left:11px;right:11px;top:7px;height:30px;border-radius:5px;background:radial-gradient(ellipse at 50% 45%,#0005 0 26%,transparent 60%),var(--chalk);box-shadow:inset 0 -5px 0 #0003}
+#lvl{position:absolute;left:8px;right:8px;bottom:7px;height:7px;border-radius:4px;background:#0007;overflow:hidden}#lvl i{display:block;height:100%;width:100%;background:var(--chalk);transform-origin:0 0}
+#chalk.low{border:2px solid var(--yel)}
+#fine{position:fixed;left:calc(162px + var(--l));right:calc(78px + var(--r));bottom:calc(22px + var(--b));height:56px;border-radius:14px;touch-action:none;background:var(--panel);border:1px solid var(--line);overflow:hidden;max-width:520px;margin:auto}
 #fine canvas{position:absolute;inset:0;width:100%;height:100%}
 #pow{position:fixed;right:calc(12px + var(--r));bottom:calc(14px + var(--b));width:54px;height:min(46vh,340px);border-radius:16px;touch-action:none;background:var(--panel);border:1px solid var(--line);overflow:hidden}
 #fill{position:absolute;inset:0;background:linear-gradient(var(--yel),var(--red));clip-path:inset(0 0 100% 0)}
 #grip{position:absolute;left:5px;right:5px;top:5px;height:40px;border-radius:11px;background:var(--ink);color:#351416;font:800 14px/40px Figtree,sans-serif;text-align:center}
 #pow span{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:13px;line-height:1.15;pointer-events:none}
-.busy #pow,.busy #fine,.busy #spin{opacity:.35;pointer-events:none}
+.topv #pow{width:44px;right:calc(4px + var(--r))}.topv #grip{left:3px;right:3px}.topv #pow span{font-size:13px}
+.busy #pow,.busy #fine,.busy #spin,.busy #chalk{opacity:.35;pointer-events:none}
+.menu #hud,.menu #spin,.menu #fine,.menu #pow,.menu #chalk{display:none}
 .sheet{position:fixed;inset:0;background:#0009;display:none;align-items:flex-end;justify-content:center;z-index:5}
 .sheet.on{display:flex}
-.sheet>div{width:min(100%,460px);max-height:88vh;overflow:auto;background:var(--panel);border-radius:22px 22px 0 0;padding:20px 20px calc(20px + var(--b))}
+.sheet>div{width:min(100%,460px);max-height:88vh;overflow:auto;background:var(--panel);border-radius:22px 22px 0 0;padding:20px 20px calc(20px + var(--b));user-select:none}
 @media(min-width:700px){.sheet{align-items:center}.sheet>div{border-radius:22px}}
-h2{font:800 28px/1.05 Rokkitt,Georgia,serif;margin:0 0 12px}
+h2{font:800 28px/1.05 Rokkitt,Georgia,serif;margin:0 0 12px}h3{font:800 21px/1.1 Rokkitt,Georgia,serif;margin:20px 0 8px}
 .list{display:grid;gap:8px;margin-bottom:12px}.list button{display:block;text-align:left;min-height:58px;background:#4a1c1d;line-height:1.3;padding:8px 14px}
 .list small{display:block;font:500 14px/1.3 Figtree,sans-serif;color:var(--dim)}
 .row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin-bottom:12px}.row output{color:var(--yel);font-weight:700}
 input[type=range]{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--yel)}
-.seg{display:flex;gap:6px;margin:6px 0 14px}.seg button{flex:1}.seg [aria-pressed=true]{background:var(--yel);color:#2b0f10}
-.wide{width:100%;background:var(--yel);color:#2b0f10;border:0}
-#big{position:relative;width:min(66vw,250px,46vh);aspect-ratio:1;margin:0 auto 14px;border-radius:50%;touch-action:none;background:radial-gradient(circle at 36% 30%,#fff,#f3ead8 55%,#b9a88e)}
-#big::before{content:"";position:absolute;inset:22%;border:2px dashed #35141655;border-radius:50%}
-#big::after{content:"";position:absolute;inset:0;background:linear-gradient(#35141633,#35141633) center/1px 100% no-repeat,linear-gradient(#35141633,#35141633) center/100% 1px no-repeat;border-radius:50%}
-#big .dot{width:28px;height:28px;margin:-14px;z-index:1}
-#spinName{text-align:center;margin:0 0 12px;font-weight:700}
+.seg{display:flex;gap:6px;margin:6px 0 14px}.seg button{flex:1;padding:0 8px}.seg [aria-pressed=true]{background:var(--yel);color:#2b0f10}
+.sw{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}.sw button{width:42px;height:42px;min-height:0;padding:0;border-radius:12px;border:3px solid #0004}.sw [aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--yel)}
+.wide{width:100%;background:var(--yel)!important;color:#2b0f10;border:0}
+#big{position:relative;width:min(62vw,240px,40vh);aspect-ratio:1;margin:0 auto 12px;border-radius:50%;touch-action:none;background:radial-gradient(circle at 36% 30%,#fff,#f3ead8 55%,#b9a88e)}
+#lim{position:absolute;inset:25%;border:2px dashed #35141644;border-radius:50%;background:#d6252b2b}
+#safe{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;background:#f6efdf;border:3px solid var(--chalk)}
+#big .dot{width:26px;height:26px;margin:-13px;z-index:1}
+#spinName{text-align:center;margin:0 0 10px;font-weight:700}#spinName small{display:block;font:500 14px/1.35 Figtree,sans-serif;color:var(--dim)}#spinName.risk small{color:var(--yel)}
 .credit{color:var(--dim);font-size:14px;margin:14px 0 0;text-align:center}
+#sHelp p,#sHelp li{margin:0 0 8px}#sHelp ul{padding-left:20px;margin:0}
 </style>
 <button id="spin" aria-label="Set spin"><b class="dot" id="dot"></b></button>
+<button id="chalk" aria-label="Chalk the cue"><i id="cube"></i><span id="lvl"><i></i></span></button>
 <div id="fine" aria-label="Fine aim. Drag sideways."><canvas></canvas></div>
 <div id="pow" aria-label="Power. Pull down and let go."><div id="fill"></div><span>Pull &amp;<br>let go</span><div id="grip">0</div></div>
 
-<div class="sheet" id="sSpin"><div><h2>Where to strike the cue ball</h2>
-  <div id="big"><b class="dot" id="bigDot"></b></div><p id="spinName"></p>
-  <div class="seg"><button id="spin0">Centre ball</button><button class="wide" data-close>Done</button></div></div></div>
-<div class="sheet" id="sSetup"><div><h2>Set up the table</h2><div class="list" id="setups"></div><button class="wide" data-close>Back to the table</button></div></div>
-<div class="sheet" id="sTable"><div><h2>Tune the table</h2>
+<style>
+#home{position:fixed;inset:0;display:none;z-index:4;padding:calc(34px + var(--t)) 20px calc(20px + var(--b));background:linear-gradient(#1a0c0de6,#1a0c0d33 34%,#1a0c0d66 52%,#1a0c0df5 78%);overflow:auto}
+.menu #home{display:flex;flex-direction:column;align-items:center}
+#home h1{font:800 clamp(56px,19vw,92px)/.86 Rokkitt,Georgia,serif;margin:0;text-align:center}
+#home h1+p{margin:10px 0 24px;text-align:center}
+#home .list{width:min(100%,420px);margin:auto 0 0}#home .list button{background:#4a1c1df2}
+#home .seg{width:min(100%,420px);margin:8px 0}
+#stats{margin:4px 0 0;color:var(--dim);font-size:14px;text-align:center}
+</style>
+<div id="home"><h1>Chalk Up</h1><p>Proper pub pool</p>
+  <div class="list"><button id="mResume" class="wide" hidden></button>
+  <button id="mStay">Winner stays on<small id="mStayN"></small></button>
+  <button id="mPick">Pick an opponent<small>One frame against any regular</small></button>
+  <button id="mTwo">Two players<small>Pass the phone between shots</small></button>
+  <button id="mPrac">Practice<small>Set shots with unlimited retries</small></button></div>
+  <div class="seg"><button id="mHelp">How to play</button><button id="mSet">Settings</button></div>
+  <p id="stats"></p></div>
+
+<div class="sheet" id="sSpin"><div><h2>Where to strike</h2>
+  <div id="big"><b id="lim"></b><b id="safe"></b><b class="dot" id="bigDot"></b></div><p id="spinName"></p>
+  <div class="row"><label for="fEl">Raise the cue</label><output id="oEl"></output><input type="range" id="fEl" min="0" max="50" step="1" value="0"></div>
+  <div class="seg"><button id="spin0">Centre ball</button><button id="chalk2">Chalk up</button><button class="wide" data-close>Done</button></div></div></div>
+<div class="sheet" id="sPrac"><div><h2>Practice</h2><div class="list" id="setups"></div><button class="wide" data-close>Close</button></div></div>
+<div class="sheet" id="sPick"><div><h2>Who’s up?</h2><div class="list" id="regs"></div><button class="wide" data-close>Close</button></div></div>
+<div class="sheet" id="sEnd"><div><h2 id="endT"></h2><p id="endP"></p><div class="list"><button class="wide" id="endGo"></button><button id="endMenu">Back to the menu</button></div></div></div>
+<div class="sheet" id="sHelp"><div><h2>How to play</h2>
+  <ul><li>Drag on the table to aim, or tap a ball to line up on it. The ridged wheel is for fine aim.</li><li>Pull the power bar down and let go. Push it back up to cancel.</li><li>Tap the white ball to choose where to strike it. Low screws back, high follows on, left and right add side.</li><li>Raise the cue and add side to swerve round a ball.</li></ul>
+  <h3>Chalk</h3><p>Chalk wears off as you play, faster with heavy spin and power. The ring on the spin picker shows how far out you can safely strike. Go past it and you risk a miscue. Centre-ball shots are always safe. Tap the cube to chalk up.</p>
+  <h3>House rules</h3><ul><li>Reds or yellows are decided by the first clean pot. Clear yours, then pot the black.</li><li>It’s a foul to go in-off, miss everything, hit the wrong ball first or pot the other colour.</li><li>A foul gives two shots. On the first you can hit either colour.</li><li>After an in-off, the cue ball goes anywhere behind the line.</li><li>You only get one shot on the black, unless you change that in Settings.</li><li>Pot the black early, or foul while potting it, and you lose.</li></ul>
+  <h3>What’s new</h3><ul><li>Pub rules, five regulars, two players and winner stays on</li><li>Chalk that wears off, miscues, and chalk marks on the cue ball and cloth</li><li>Swerve shots, plus cue, chalk and cloth colours</li></ul>
+  <button class="wide" data-close style="margin-top:16px">Close</button></div></div>
+<div class="sheet" id="sTable"><div><h2>Settings</h2>
+  <h3 style="margin-top:0">Your look</h3>
+  <div>Chalk</div><div class="sw" id="swChalk"></div><div>Cue</div><div class="sw" id="swCue"></div><div>Cloth</div><div class="sw" id="swCloth"></div><p class="credit" id="lock" style="text-align:left;margin:0">Beat The Landlord in Winner stays on to unlock his brass cue and gold chalk.</p>
+  <h3>Game</h3>
+  <div>Aim guide</div><div class="seg" id="segAim"><button data-v="2">Full</button><button data-v="1">Short</button><button data-v="0">Off</button></div>
+  <div>Chalk wears off</div><div class="seg" id="segChk"><button data-v="1">Yes</button><button data-v="0">No</button></div>
+  <div>Shots on the black after a foul</div><div class="seg" id="segBlk"><button data-v="0">One</button><button data-v="1">Two</button></div>
+  <div>Sound</div><div class="seg" id="segSnd"><button data-v="1">On</button><button data-v="0">Off</button></div>
+  <h3>Tune the table</h3>
   <div class="row"><label for="fCloth">Cloth speed</label><output id="oCloth"></output><input type="range" id="fCloth" min="0" max="10" step="1"></div>
   <div class="row"><label for="fCush">Cushion bounce</label><output id="oCush"></output><input type="range" id="fCush" min="0" max="10" step="1"></div>
   <div class="row"><label for="fSpin">Side spin off cushions</label><output id="oSpin"></output><input type="range" id="fSpin" min="0" max="10" step="1"></div>
   <div class="row"><label for="fPock">Pocket size</label><output id="oPock"></output><input type="range" id="fPock" min="0" max="10" step="1"></div>
-  <div>Aim guide</div><div class="seg" id="segAim"><button data-v="2">Full</button><button data-v="1">Short</button><button data-v="0">Off</button></div>
-  <div>Sound</div><div class="seg" id="segSnd"><button data-v="1">On</button><button data-v="0">Off</button></div>
-  <div class="seg"><button id="defaults">Reset to pub normal</button><button class="wide" data-close>Done</button></div>
-  <p class="credit">Chalk Up by Samderverse, prototype 2</p></div></div>
+  <div class="seg"><button id="defaults">Reset table</button><button class="wide" data-close>Done</button></div>
+  <p class="credit">Chalk Up by Samderverse, version 4</p></div></div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
