@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Chalk Up</title>
+<meta name="claude:search" content="Chalk Up is a 3D pool practice game on a UK pub table with reds, yellows and a black. Drag to aim, set spin on the cue ball, pull the power bar and let go to shoot. Billiards simulator with realistic ball physics, a cue view and an overhead view, for phones and computers. Also called English 8-ball or blackball.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1a0c0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rokkitt:wght@600;800&family=Figtree:wght@500;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#1a0c0d;--ink:#fff3df;--dim:#d3b9a4;--panel:#351416;--red:#d6252b;--yel:#f7c52d;--line:#6b2d2c;
+--t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px);--r:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--ink);font:500 16px/1.4 Figtree,system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+canvas{display:block}
+button{font:700 15px/1 Figtree,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px;touch-action:manipulation}
+button:active{background:#54201f}button:disabled{opacity:.4}
+:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#view{position:fixed;inset:0;touch-action:none}
+#top{position:fixed;top:calc(8px + var(--t));left:calc(10px + var(--l));right:calc(10px + var(--r));display:flex;gap:8px;pointer-events:none}
+#top button{pointer-events:auto;flex:1;max-width:130px;padding:0 6px}
+#tray{position:fixed;top:calc(60px + var(--t));left:calc(12px + var(--l));display:flex;gap:4px;pointer-events:none}
+#tray i{width:14px;height:14px;border-radius:50%;box-shadow:inset -2px -2px 3px #0006}
+#msg{position:fixed;top:calc(84px + var(--t));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);background:#1a0c0de8;border-radius:12px;padding:9px 14px;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
+#msg.on{opacity:1}
+</style>
+<div id="view" aria-label="Pool table. Drag to aim."></div>
+<div id="top">
+  <button id="bView">Top view</button><button id="bRetry" disabled>Retry</button><button id="bSetup">Set up</button><button id="bTable">Table</button>
+</div>
+<div id="tray" aria-label="Balls potted"></div>
+<div id="msg" role="status"></div>
+<style>
+#spin{position:fixed;left:calc(12px + var(--l));bottom:calc(14px + var(--b));width:72px;height:72px;min-height:0;padding:0;border-radius:50%;background:radial-gradient(circle at 36% 30%,#fff,#f3ead8 55%,#b9a88e);border:0;box-shadow:0 0 0 3px #1a0c0d99}
+.dot{position:absolute;width:16px;height:16px;margin:-8px;border-radius:50%;background:var(--red);left:50%;top:50%;pointer-events:none}
+#fine{position:fixed;left:calc(100px + var(--l));right:calc(78px + var(--r));bottom:calc(22px + var(--b));height:56px;border-radius:14px;touch-action:none;background:var(--panel);border:1px solid var(--line);overflow:hidden;max-width:520px;margin:auto}
+#fine canvas{position:absolute;inset:0;width:100%;height:100%}
+#pow{position:fixed;right:calc(12px + var(--r));bottom:calc(14px + var(--b));width:54px;height:min(46vh,340px);border-radius:16px;touch-action:none;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+#fill{position:absolute;inset:0;background:linear-gradient(var(--yel),var(--red));clip-path:inset(0 0 100% 0)}
+#grip{position:absolute;left:5px;right:5px;top:5px;height:40px;border-radius:11px;background:var(--ink);color:#351416;font:800 14px/40px Figtree,sans-serif;text-align:center}
+#pow span{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:13px;line-height:1.15;pointer-events:none}
+.busy #pow,.busy #fine,.busy #spin{opacity:.35;pointer-events:none}
+.sheet{position:fixed;inset:0;background:#0009;display:none;align-items:flex-end;justify-content:center;z-index:5}
+.sheet.on{display:flex}
+.sheet>div{width:min(100%,460px);max-height:88vh;overflow:auto;background:var(--panel);border-radius:22px 22px 0 0;padding:20px 20px calc(20px + var(--b))}
+@media(min-width:700px){.sheet{align-items:center}.sheet>div{border-radius:22px}}
+h2{font:800 28px/1.05 Rokkitt,Georgia,serif;margin:0 0 12px}
+.list{display:grid;gap:8px;margin-bottom:12px}.list button{display:block;text-align:left;min-height:58px;background:#4a1c1d;line-height:1.3;padding:8px 14px}
+.list small{display:block;font:500 14px/1.3 Figtree,sans-serif;color:var(--dim)}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin-bottom:12px}.row output{color:var(--yel);font-weight:700}
+input[type=range]{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--yel)}
+.seg{display:flex;gap:6px;margin:6px 0 14px}.seg button{flex:1}.seg [aria-pressed=true]{background:var(--yel);color:#2b0f10}
+.wide{width:100%;background:var(--yel);color:#2b0f10;border:0}
+#big{position:relative;width:min(66vw,250px,46vh);aspect-ratio:1;margin:0 auto 14px;border-radius:50%;touch-action:none;background:radial-gradient(circle at 36% 30%,#fff,#f3ead8 55%,#b9a88e)}
+#big::before{content:"";position:absolute;inset:22%;border:2px dashed #35141655;border-radius:50%}
+#big::after{content:"";position:absolute;inset:0;background:linear-gradient(#35141633,#35141633) center/1px 100% no-repeat,linear-gradient(#35141633,#35141633) center/100% 1px no-repeat;border-radius:50%}
+#big .dot{width:28px;height:28px;margin:-14px;z-index:1}
+#spinName{text-align:center;margin:0 0 12px;font-weight:700}
+.credit{color:var(--dim);font-size:14px;margin:14px 0 0;text-align:center}
+</style>
+<button id="spin" aria-label="Set spin"><b class="dot" id="dot"></b></button>
+<div id="fine" aria-label="Fine aim. Drag sideways."><canvas></canvas></div>
+<div id="pow" aria-label="Power. Pull down and let go."><div id="fill"></div><span>Pull &amp;<br>let go</span><div id="grip">0</div></div>
+
+<div class="sheet" id="sSpin"><div><h2>Where to strike the cue ball</h2>
+  <div id="big"><b class="dot" id="bigDot"></b></div><p id="spinName"></p>
+  <div class="seg"><button id="spin0">Centre ball</button><button class="wide" data-close>Done</button></div></div></div>
+<div class="sheet" id="sSetup"><div><h2>Set up the table</h2><div class="list" id="setups"></div><button class="wide" data-close>Back to the table</button></div></div>
+<div class="sheet" id="sTable"><div><h2>Tune the table</h2>
+  <div class="row"><label for="fCloth">Cloth speed</label><output id="oCloth"></output><input type="range" id="fCloth" min="0" max="10" step="1"></div>
+  <div class="row"><label for="fCush">Cushion bounce</label><output id="oCush"></output><input type="range" id="fCush" min="0" max="10" step="1"></div>
+  <div class="row"><label for="fSpin">Side spin off cushions</label><output id="oSpin"></output><input type="range" id="fSpin" min="0" max="10" step="1"></div>
+  <div class="row"><label for="fPock">Pocket size</label><output id="oPock"></output><input type="range" id="fPock" min="0" max="10" step="1"></div>
+  <div>Aim guide</div><div class="seg" id="segAim"><button data-v="2">Full</button><button data-v="1">Short</button><button data-v="0">Off</button></div>
+  <div>Sound</div><div class="seg" id="segSnd"><button data-v="1">On</button><button data-v="0">Off</button></div>
+  <div class="seg"><button id="defaults">Reset to pub normal</button><button class="wide" data-close>Done</button></div>
+  <p class="credit">Chalk Up by Samderverse, prototype 2</p></div></div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
