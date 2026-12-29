@@ -4,16 +4,18 @@ import { cueAngle } from './cue.js';
 import { judge, targets, wants } from './rules.js';
 
 // err: aiming wobble (radians). tries: shots considered. pos: how much they think about the next ball. pace: how hard they hit.
+// side: uses side spin. check: favourite shots re-tested against their own wobble. safe: plays proper safeties.
+// guide: how much aiming help you get against them (3 full, 2 short, 1 line and ghost ball, 0 a stub of line).
 export const REGULARS = [
-  { id: 'dan', name: 'Dizzy Dan', note: 'Two pints in. Sees three of every ball.', err: 0.018, tries: 5, pos: 0, pace: 1.15, chalk: '#d8527c',
+  { id: 'dan', name: 'Dizzy Dan', note: 'Two pints in. Sees three of every ball.', err: 0.017, side: 0, check: 0, safe: 0, guide: 3, tries: 5, pos: 0, pace: 1.15, chalk: '#d8527c',
     say: { pot: ['Which one did I aim at?', 'Meant that. Probably.'], miss: ['Table’s moving again.', 'Who moved that pocket?'], foul: ['That’s allowed, isn’t it?'], win: ['Did I win? I won!'], lose: ['Same again tomorrow?'], start: ['Am I on spots?'] } },
-  { id: 'kev', name: 'Big Kev', note: 'Hits everything as hard as he can.', err: 0.0105, tries: 9, pos: 0.1, pace: 2, chalk: '#d2452f',
+  { id: 'kev', name: 'Big Kev', note: 'Hits everything as hard as he can.', err: 0.0095, side: 0, check: 0, safe: 0, guide: 3, tries: 9, pos: 0.1, pace: 2, chalk: '#d2452f',
     say: { pot: ['Get in!', 'Power and precision. Mostly power.'], miss: ['Not enough welly.', 'Pocket spat it out.'], foul: ['Cushion’s dodgy.'], win: ['And that’s how it’s done.'], lose: ['I had you there.'], start: ['Stand back.'] } },
-  { id: 'mo', name: 'Maureen', note: 'Never rushes. Never gives you a thing.', err: 0.0070, tries: 14, pos: 0.7, pace: 0.85, chalk: '#6f58c9',
+  { id: 'mo', name: 'Maureen', note: 'Never rushes. Never gives you a thing.', err: 0.0052, side: 0, check: 3, safe: 1, guide: 2, tries: 18, pos: 0.7, pace: 0.85, chalk: '#6f58c9',
     say: { pot: ['Lovely.', 'That’ll do nicely.'], miss: ['Oh, that’s a shame.', 'I’ll leave you there, love.'], foul: ['Well, that’s not like me.'], win: ['Yours is a lemonade, is it?'], lose: ['Well played, love.'], start: ['Take your time, love.'] } },
-  { id: 'len', name: 'Lenny Two Shots', note: 'Knows every rule. Quotes most of them.', err: 0.0045, tries: 20, pos: 1, pace: 1, chalk: '#2f9a6a',
+  { id: 'len', name: 'Lenny Two Shots', note: 'Knows every rule. Quotes most of them.', err: 0.0027, side: 1, check: 4, safe: 1, guide: 1, tries: 30, pos: 1, pace: 1, chalk: '#2f9a6a',
     say: { pot: ['Textbook.', 'Watch and learn.'], miss: ['Kicked. Did you see it kick?', 'Cloth wants a brush.'], foul: ['I’ll allow it.'], win: ['Rules are rules.'], lose: ['I’d like that checked.'], start: ['Two shots carry. Not on the black.'] } },
-  { id: 'gov', name: 'The Landlord', note: 'His pub, his table, his cue. Good luck.', err: 0.0024, tries: 28, pos: 1.2, pace: 1, chalk: '#c79a2e',
+  { id: 'gov', name: 'The Landlord', note: 'His pub, his table, his cue. Good luck.', err: 0.0011, side: 1, check: 5, safe: 1, guide: 0, tries: 42, pos: 1.2, pace: 1, chalk: '#c79a2e',
     say: { pot: ['Mm-hm.', 'Every time.'], miss: ['Hm. Rare.', 'Enjoy it.'], foul: ['We won’t speak of that.'], win: ['Drink up.'], lose: ['Next one’s on the house.'], start: ['Mind the cloth.'] } }
 ];
 
@@ -35,7 +37,7 @@ export function pots(world, kinds, cx = world.balls[0].x, cy = world.balls[0].y)
   for (const b of B) {
     if (!b.on || b === c || !kinds.includes(b.kind)) continue;
     for (const h of world.table.holes) {
-      const mid = h.x === 0, px = h.x, py = mid ? Math.sign(h.y) * (HW + 0.012) : h.y;
+      const mid = h.x === 0, px = mid ? 0 : h.x - Math.sign(h.x) * 0.055, py = mid ? Math.sign(h.y) * (HW - 0.01) : h.y - Math.sign(h.y) * 0.055; // the mouth, not the back
       const dx = px - b.x, dy = py - b.y, dp = Math.hypot(dx, dy), ux = dx / dp, uy = dy / dp;
       if (mid && Math.abs(uy) < 0.6) continue;
       const gx = b.x - ux * (b.r + c.r), gy = b.y - uy * (b.r + c.r), ax = gx - cx, ay = gy - cy, dc = Math.hypot(ax, ay);
@@ -49,11 +51,11 @@ export function pots(world, kinds, cx = world.balls[0].x, cy = world.balls[0].y)
   return out.sort((p, q) => q.ease - p.ease);
 }
 // Correct the aim for throw and spin by playing just the two balls until they meet
-function tune(world, s, speed, vert) {
+function tune(world, s, speed, vert, side) {
   let aim = s.aim; const want = Math.atan2(s.uy, s.ux);
   for (let k = 0; k < 4; k++) {
     const w = new World(world.table, world.feel, [{ ...world.balls[0] }, { ...s.b }]);
-    w.strike(w.balls[0], aim, speed, 0, vert, cueAngle(world, aim, { x: 0, y: vert }));
+    w.strike(w.balls[0], aim, speed, side, vert, cueAngle(world, aim, { x: side, y: vert }));
     for (let i = 0; i < 6000 && !w.events.length; i++) if (!w.step()) break;
     if (!w.events.some(e => e.t === 'ball')) return s.aim;
     const o = w.balls[1], e = wrap(want - Math.atan2(o.vy, o.vx));
@@ -66,7 +68,7 @@ function tune(world, s, speed, vert) {
 export function playOut(world, a) {
   const w = world.clone(), c = w.balls[0], shot = { first: null, potted: [], cueIn: false };
   w.events = [];
-  w.strike(c, a.aim, a.speed, 0, a.vert, cueAngle(world, a.aim, { x: 0, y: a.vert }));
+  w.strike(c, a.aim, a.speed, a.side || 0, a.vert, cueAngle(world, a.aim, { x: a.side || 0, y: a.vert }));
   for (let i = 0; i < 24000; i++) { if (!w.step()) break; if (i > 9000 && w.balls.every(b => !b.on || Math.hypot(b.vx, b.vy) < 0.05)) break; }
   readShot(w.events, c, shot);
   return { w, shot };
@@ -78,13 +80,20 @@ export function readShot(events, cue, shot) {
   }
   return shot;
 }
+// How good a table looks to whoever plays next: the easiest pot, plus something for having more than one ball on
+function outlook(w, kinds) {
+  const best = new Map(); for (const p of pots(w, kinds)) if (!best.has(p.b)) best.set(p.b, p.ease);
+  const e = [...best.values()]; return (e[0] || 0) + 0.25 * (e[1] || 0) + 0.12 * (e[2] || 0);
+}
+const snookered = (w, kinds) => { const c = w.balls[0]; return !w.balls.some(b => b.on && kinds.includes(b.kind) && !blocked(w.balls, c.x, c.y, b.x, b.y, c.r, [b, c])); };
 function score(world, frame, a, who) {
   const { w, shot } = playOut(world, a), f = { ...frame, colour: [...frame.colour] }, me = frame.turn, r = judge(f, shot, w.balls);
   if (r.rerack) return -50;
   if (f.over) return f.winner === me ? 1000 : -1000;
-  const next = shot.cueIn ? 0.6 : pots(w, wants(f, w.balls))[0]?.ease || 0;
+  const next = shot.cueIn ? 0.8 : outlook(w, wants(f, w.balls));
   if (r.foul) return -300 - 80 * next;
-  return f.turn === me ? 120 + 40 * r.pots + 160 * who.pos * next : 20 - 130 * Math.max(0.3, who.pos) * next;
+  if (f.turn === me) return 120 + 40 * r.pots + 160 * who.pos * next;
+  return 20 - 130 * Math.max(0.3, who.pos) * next + (who.safe && !shot.cueIn && snookered(w, targets(f, w.balls)) ? 35 : 0);
 }
 
 // Runs a slice at a time so the game never freezes: yields between shots, returns the choice.
@@ -106,24 +115,39 @@ export function* think(world, frame, who) {
     }
     if (place) { c.x = place.x; c.y = place.y; } c.on = true; c.fall = null;
   }
-  let best = null; const consider = a => { a.s = score(world, frame, a, who) + (a.bonus || 0); if (!best || a.s > best.s) best = a; };
+  let best = null; const all = [], consider = a => { a.s = score(world, frame, a, who) + (a.bonus || 0); all.push(a); if (!best || a.s > best.s) best = a; };
+  // Would it still come off if I wobble a bit? Average the shot over this player's own error.
+  const recheck = function* () {
+    if (!who.check) return;
+    all.sort((p, q) => q.s - p.s); best = null;
+    for (const a of all.slice(0, who.check)) {
+      if (!a.sure) { let t = a.s * 2; for (const d of [-1.1, 1.1]) { t += score(world, frame, { ...a, aim: a.aim + d * who.err }, who) + (a.bonus || 0); yield; } a.s = t / 4; a.sure = true; }
+      if (!best || a.s > best.s) best = a;
+    }
+  };
   const list = pots(world, want); let n = 0;
+  const plans = !who.pos ? [[1.4, 0, 0]] : [[1.25, 0, 0], [1.9, 0, 0], [1.4, -0.32, 0], [1.3, 0.3, 0], ...(who.side ? [[2.5, -0.36, 0], [1.7, 0.1, 0.26], [1.7, 0.1, -0.26]] : [])];
   for (const s of list) {
     if (n >= who.tries) break;
     const need = Math.sqrt(2 * 0.13 * s.dp) / Math.max(0.3, s.cut) * 1.15 + 0.35 + 0.25 * s.dc;
-    const plans = who.pos ? [[1.25, 0], [1.9, 0], [1.4, -0.32], [1.3, 0.3]] : [[1.4, 0]];
-    for (const [k, vert] of plans) {
+    for (const [k, vert, side] of plans) {
       if (n++ >= who.tries) break;
-      const speed = Math.min(6, need * k * who.pace), aim = tune(world, s, speed, vert);
-      consider({ aim, speed, vert, bonus: 90 * s.ease }); yield;
+      const speed = Math.min(6, need * k * who.pace), aim = tune(world, s, speed, vert, side);
+      consider({ aim, speed, vert, side, bonus: 90 * s.ease }); yield;
     }
   }
-  if (!best || best.s < 0) { // nothing on: tuck it away, or at least hit something legal
+  yield* recheck();
+  if (!best || best.s < (who.safe ? 70 : 0)) { // nothing on: tuck it away, or at least hit something legal
+    let k = 0;
     for (const b of world.balls) {
-      if (!b.on || b === c || !hit.includes(b.kind)) continue;
+      if (!b.on || b === c || !hit.includes(b.kind) || (who.safe && k > 40)) continue;
       const d = Math.hypot(b.x - c.x, b.y - c.y), a0 = Math.atan2(b.y - c.y, b.x - c.x), half = Math.asin(Math.min(1, (b.r + c.r) / d));
-      for (const t of who.pos ? [-0.7, 0, 0.7] : [0]) { const aim = a0 + t * half; consider({ aim, speed: 0.55 + d * 0.5 + Math.random() * 0.7, vert: 0 }); yield; }
+      if (who.safe && blocked(world.balls, c.x, c.y, b.x, b.y, c.r * 0.4, [b, c])) continue;
+      for (const t of who.safe ? [-0.85, -0.4, 0.4, 0.85] : who.pos ? [-0.7, 0, 0.7] : [0]) for (const v of who.safe ? [0.5, 1.3] : [0.5 + Math.random() * 0.7]) {
+        k++; consider({ aim: a0 + t * half, speed: v + 0.05 + d * 0.5, vert: 0 }); yield;
+      }
     }
+    yield* recheck();
   }
   if (!best || best.s < -100) { // snookered: look for a way in off the cushions
     const ways = [];
@@ -137,5 +161,5 @@ export function* think(world, frame, who) {
     for (const aim of ways.slice(0, 6)) { consider({ aim, speed: 2.6, vert: 0 }); yield; }
   }
   best ||= { aim: Math.random() * 6.28, speed: 1.5, vert: 0 };
-  return { place, aim: best.aim + gauss() * who.err, speed: best.speed * (1 + gauss() * who.err * 4), vert: best.vert };
+  return { place, aim: best.aim + gauss() * who.err, speed: best.speed * (1 + gauss() * who.err * 4), vert: best.vert, side: best.side || 0 };
 }

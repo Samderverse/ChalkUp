@@ -16,6 +16,8 @@ There is no build step. Opening `index.html` straight from a folder won't work, 
 - `index.html`: page, menus and scoreboard
 - `main.js`: 3D table, controls, camera, sound, chalk effects and game flow
 - `physics.js`: table and ball sizes, ball movement, spin, cushions and pockets
+- `room.js`: the pub, its lighting and the winner-stays-on board
+- `wear.js`: the worn cloth and battered wood
 - `cue.js`: power, chalk wear, miscues and cue angle
 - `rules.js`: pub rules
 - `ai.js`: the five regulars and how they choose shots

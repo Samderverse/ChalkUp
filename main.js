@@ -2,6 +2,8 @@ import * as THREE from './three.module.min.js';
 import { World, buildTable, makeBall, isMoving, UK, FEEL, DT } from './physics.js';
 import { TIP, speedOf, powerFor, safeRadius, chalkWear, miscueRisk, cueAngle } from './cue.js';
 import { newFrame, judge, leftOf } from './rules.js';
+import { paintCloth as wearCloth, paintRails } from './wear.js';
+import { buildRoom } from './room.js';
 import { REGULARS, think, readShot } from './ai.js';
 
 const $ = id => document.getElementById(id);
@@ -10,12 +12,13 @@ const SPEC = UK, HL = SPEC.L / 2, HW = SPEC.W / 2;
 const BAULK = -HL + SPEC.L / 5, SPOT = SPEC.L / 4;
 
 // ---------- Settings ----------
-const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 2, snd: 1, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
+const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 3, snd: 1, pub: 0, gfx: 1, v: 5, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
 const CHALKS = ['#3f86c6', '#3f9e63', '#c9463f', '#8a5cc2', '#e08a35', '#e2709c', '#e0b430'];
 const CUES = [['#d9ab66', '#1b1010'], ['#8a5630', '#2a0d0a'], ['#e3c592', '#8f1f25'], ['#c9a877', '#1f4b6b'], ['#f0d9a6', '#c79a4b']]; // shaft, butt
 const CLOTHS = ['#075a35', '#0b4a78', '#7a1a26', '#4a2a6e', '#2f3438'];
 let set = { ...DEF };
 try { set = { ...DEF, ...JSON.parse(localStorage.getItem('pubpool') || '{}') }; } catch {}
+if (!(JSON.parse((() => { try { return localStorage.getItem('pubpool'); } catch {} })() || '{}').v >= 5)) set.aim = 3;   // older saves move to the new aim guide
 const save = () => { try { localStorage.setItem('pubpool', JSON.stringify(set)); } catch {} };
 const feel = { ...FEEL };
 let table;
@@ -40,7 +43,7 @@ renderer.toneMappingExposure = 1.05;
 view.append(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1a0c0d');
-scene.fog = new THREE.Fog('#1a0c0d', 3, 7);
+
 const cam = new THREE.PerspectiveCamera(46, 1, 0.03, 14);
 const world3 = new THREE.Group();                  // physics axes: x length, y width, z up
 world3.rotation.x = -Math.PI / 2;
@@ -60,13 +63,13 @@ scene.add(world3);
   scene.environment = g.fromScene(s, 0.02).texture;
   scene.environmentIntensity = 0.55;
 }
-const lamp = new THREE.SpotLight('#ffe2b4', 19, 0, 0.95, 0.55, 2);
+const lamp = new THREE.SpotLight('#ffdca6', 15, 0, 0.95, 0.7, 2);
 lamp.position.set(0.12, 1.75, 0.1);
 lamp.castShadow = true;
 lamp.shadow.mapSize.set(2048, 2048);
 lamp.shadow.camera.near = 0.8; lamp.shadow.camera.far = 3;
 lamp.shadow.bias = -0.0004; lamp.shadow.radius = 5;
-scene.add(lamp, lamp.target, new THREE.HemisphereLight('#ffdcb0', '#40201a', 0.55));
+scene.add(lamp, lamp.target, new THREE.HemisphereLight('#ffdcb0', '#6b3a26', 0.85));
 
 function canvasTex(w, h, draw, repeat) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -93,57 +96,36 @@ const wood = (base, dark) => canvasTex(512, 256, (g, w, h) => {
 }, [1.6, 1.6]);
 const std = (o) => new THREE.MeshStandardMaterial(o);
 const M = {
-  rail: std({ map: wood('#6d3018', '#200a04'), roughness: 0.32 }),
-  body: std({ map: wood('#4a2012', '#160603'), roughness: 0.5 }),
+  rail: std({ roughness: 0.42 }),
+  body: std({ map: wood('#7a3c20', '#200a04'), roughness: 0.5 }),
   leather: std({ color: '#120d0c', roughness: 0.7 }),
+  rubber: std({ color: '#2a2523', roughness: 0.55 }),
   pit: new THREE.MeshBasicMaterial({ color: '#050303', side: THREE.DoubleSide }),
-  brass: std({ color: '#c79a4b', metalness: 0.9, roughness: 0.3 })
+  brass: std({ color: '#c79a4b', metalness: 0.9, roughness: 0.3 }), chrome: std({ color: '#5f5b55', metalness: 0.8, roughness: 0.45 }),
+  coin: std({ roughness: 0.6, map: canvasTex(384, 176, (g, w, h) => { g.fillStyle = '#7c1a22'; g.fillRect(0, 0, w, h); g.strokeStyle = '#e8c46a'; g.lineWidth = 6; g.strokeRect(10, 10, w - 20, h - 20); g.fillStyle = '#f3e4bd'; g.textAlign = 'center'; g.font = '800 58px Rokkitt,Georgia,serif'; g.fillText('£1 a game', 190, 78); g.font = '700 25px Figtree,Arial'; g.fillText('Push in, pull out, no refunds', 192, 126); for (let i = 0; i < 40; i++) { g.strokeStyle = 'rgba(240,230,210,.35)'; g.lineWidth = 1.5; const x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.random() * 30 - 15, y + Math.random() * 12); g.stroke(); } }) })
 };
 
-{ // The room: patterned pub carpet and panelled walls
-  const carpet = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#5a1620'; g.fillRect(0, 0, w, h);
-    const motif = (x, y, s, c, n) => { g.fillStyle = c; for (let i = 0; i < n; i++) { g.save(); g.translate(x, y); g.rotate(i * 2 * Math.PI / n); g.beginPath(); g.ellipse(0, -s, s * 0.38, s * 0.8, 0, 0, 7); g.fill(); g.restore(); } };
-    for (const [x, y] of [[0, 0], [256, 0], [0, 256], [256, 256], [128, 128]]) { motif(x, y, 34, '#b7812e', 8); motif(x, y, 20, '#234b48', 8); motif(x, y, 8, '#e2b75c', 5); }
-    for (const [x, y] of [[128, 0], [128, 256], [0, 128], [256, 128]]) { motif(x, y, 16, '#234b48', 6); motif(x, y, 7, '#cf9a40', 6); }
-    speckle(g, w, h, 9000, 0.07);
-  }, [16, 16]);
-  const f = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), std({ map: carpet, color: '#6b5a58', roughness: 1, envMapIntensity: 0.4 }));
-  f.rotation.x = -Math.PI / 2; f.position.y = -0.82; scene.add(f);
-  const wall = canvasTex(512, 256, (g, w, h) => {
-    g.fillStyle = '#33473c'; g.fillRect(0, 0, w, 150);
-    g.strokeStyle = '#3d5548'; g.lineWidth = 5; for (let x = 8; x < w; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 150); g.stroke(); }
-    g.fillStyle = '#4b2214'; g.fillRect(0, 150, w, 106); g.fillStyle = '#71371f'; g.fillRect(0, 146, w, 9);
-    g.strokeStyle = '#2b1009'; g.lineWidth = 4; for (let x = 10; x < w; x += 128) g.strokeRect(x, 168, 108, 76);
-    [[60, 40, 90, 70, '#c9a25e'], [210, 55, 60, 50, '#a8bdb0'], [330, 34, 110, 80, '#b0573d']].forEach(([x, y, a, b, c]) => {
-      g.fillStyle = '#1c0d08'; g.fillRect(x - 6, y - 6, a + 12, b + 12); g.fillStyle = c; g.fillRect(x, y, a, b);
-      g.fillStyle = '#0003'; g.fillRect(x, y + b * 0.6, a, b * 0.4);
-    });
-    const l = g.createRadialGradient(300, 30, 4, 300, 30, 130); l.addColorStop(0, '#ffcf83cc'); l.addColorStop(1, '#ffcf8300');
-    g.fillStyle = l; g.fillRect(0, 0, w, 256);
-  }, [2, 1]);
-  const m = new THREE.MeshBasicMaterial({ map: wall, color: '#a08a7c' });
-  for (let i = 0; i < 4; i++) {
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.7), m);
-    p.position.set(Math.sin(i * Math.PI / 2) * -4.2, 0.53, Math.cos(i * Math.PI / 2) * -4.2); p.rotation.y = i * Math.PI / 2; scene.add(p);
-  }
-}
+const pub = buildRoom(scene, canvasTex);
 
 // ---------- Table ----------
 const clothTex = canvasTex(2048, 1024, () => {});
 function paintCloth() {
   const g = clothTex.image.getContext('2d'), w = 2048, h = 1024, col = CLOTHS[set.clothC] || CLOTHS[0];
-  g.fillStyle = col; g.fillRect(0, 0, w, h); speckle(g, w, h, 90000, 0.035);
-  const X = x => (x / 2.2 + 0.5) * w, Y = y => (0.5 - y / 1.1) * h;
-  g.strokeStyle = '#e9efe0'; g.lineWidth = 3.5; g.beginPath(); g.moveTo(X(BAULK), Y(HW + .03)); g.lineTo(X(BAULK), Y(-HW - .03)); g.stroke();
-  g.fillStyle = '#10160f'; g.beginPath(); g.arc(X(SPOT), Y(0), 6, 0, 7); g.fill();
-  clothTex.needsUpdate = true; cushMat.color.set(col).multiplyScalar(0.86);
+  wearCloth(g, w, h, col, { HL, HW, BAULK, SPOT, holes: table.holes });
+  clothTex.needsUpdate = true; cushMat.color.set(col).lerp(new THREE.Color('#8f8a5c'), 0.12).multiplyScalar(1.05);
 }
 clothTex.repeat.set(1 / 2.2, 1 / 1.1); clothTex.offset.set(0.5, 0.5);
 clothTex.wrapS = clothTex.wrapT = THREE.RepeatWrapping;
-const clothMat = std({ map: clothTex, roughness: 0.95, envMapIntensity: 0.25 });
-const cushMat = std({ color: '#07522f', roughness: 0.9, envMapIntensity: 0.25 });
+const fluff = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#888'; g.fillRect(0, 0, w, h); speckle(g, w, h, 5000, 0.12); for (let i = 0; i < 90; i++) { const x = Math.random() * w, y = Math.random() * h, q = g.createRadialGradient(x, y, 0, x, y, 3.5); q.addColorStop(0, 'rgba(255,255,255,.75)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(x - 4, y - 4, 8, 8); } }, [5, 5]);
+fluff.colorSpace = THREE.NoColorSpace;
+const clothMat = std({ map: clothTex, roughness: 0.97, envMapIntensity: 0.22, bumpMap: fluff, bumpScale: 0.5 });
+const cushTex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#e9e9e0'; g.fillRect(0, 0, w, h); speckle(g, w, h, 16000, 0.09); for (let i = 0; i < 26; i++) { const x = Math.random() * w, y = Math.random() * h, q = g.createRadialGradient(x, y, 0, x, y, 40); q.addColorStop(0, Math.random() < 0.5 ? 'rgba(255,255,225,.5)' : 'rgba(40,50,30,.35)'); q.addColorStop(1, 'rgba(120,120,90,0)'); g.fillStyle = q; g.fillRect(0, 0, w, h); } }, [3, 3]);
+const cushMat = std({ color: '#07522f', map: cushTex, roughness: 0.95, envMapIntensity: 0.22 });
 paintCloth();
+{ // the wooden rails: one picture for the whole table, so every knock stays put
+  const X = HL + SPEC.jaw + SPEC.depth, Y = HW + SPEC.jaw + SPEC.depth, t = canvasTex(2048, 1194, (g, w, h) => paintRails(g, w, h, { X, Y, holes: table.holes }));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / 2.4, 1 / 1.4); t.offset.set(0.5, 0.5); M.rail.map = t;
+}
 let tableGroup;
 
 // Grow a convex polygon by r with rounded corners: exactly the edge the physics uses.
@@ -181,6 +163,7 @@ function buildTableMesh() {
     let a = pts.map(p => Math.atan2(p[1] - h.y, p[0] - h.x)), out = Math.atan2(sy, sx);
     const rel = v => { let d = v - out; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
     const [lo, hi] = a.map(rel).sort((p, q) => p - q);
+    { const q = new THREE.Shape(); q.absarc(h.x, h.y, R + 0.013, out + lo + 0.05, out + hi - 0.05, false); q.absarc(h.x, h.y, R - 0.0005, out + hi - 0.05, out + lo + 0.05, true); add(new THREE.ExtrudeGeometry(q, { depth: 0.0035, bevelEnabled: true, bevelSize: 0.001, bevelThickness: 0.001, bevelSegments: 2, curveSegments: 20 }), M.rubber, 0.0445); }
     for (let i = 0; i <= 28; i++) { const t = out + lo + (hi - lo) * i / 28; path.push(new THREE.Vector2(h.x + R * Math.cos(t), h.y + R * Math.sin(t))); }
   }
   const ox = X + 0.085, oy = Y + 0.085, rr = 0.05, frame = new THREE.Shape();
@@ -194,8 +177,17 @@ function buildTableMesh() {
   add(new THREE.ExtrudeGeometry(skirt, { depth: 0.2, bevelEnabled: false, curveSegments: 10 }), M.body, -0.2);
   for (const h of table.holes) { const c = add(new THREE.CylinderGeometry(h.r, h.r, 0.16, 32, 1, true), M.pit, -0.081); c.rotation.x = Math.PI / 2; c.position.set(h.x, h.y, -0.081); const f = add(new THREE.CircleGeometry(h.r, 32), M.pit, -0.13); f.position.x = h.x; f.position.y = h.y; }
   for (const x of [-1, 1]) for (const y of [-1, 1]) { const l = add(new THREE.BoxGeometry(0.13, 0.13, 0.64), M.body, -0.5); l.position.x = x * (ox - 0.16); l.position.y = y * (oy - 0.14); }
+  { // coin slot on one side, and a window at the end where potted balls line up
+    const yf = -oy - 0.004, plate = add(new THREE.BoxGeometry(0.26, 0.012, 0.13), M.chrome, -0.1); plate.position.set(0.55, yf, -0.1);
+    const label = add(new THREE.PlaneGeometry(0.24, 0.11), M.coin, -0.1); label.rotation.x = Math.PI / 2; label.position.set(0.55, yf - 0.0065, -0.1);
+    const slide = add(new THREE.BoxGeometry(0.07, 0.024, 0.016), M.chrome); slide.position.set(0.6, yf - 0.016, -0.125);
+    const hole = add(new THREE.BoxGeometry(0.62, 0.008, 0.075), M.pit); hole.position.set(-0.36, yf, -0.105);
+    for (const z of [-0.063, -0.147]) { const t = add(new THREE.BoxGeometry(0.64, 0.02, 0.009), M.chrome); t.position.set(-0.36, yf - 0.004, z); }
+  }
   world3.add(g);
 }
+// Potted balls, in the order they went down
+const rackBalls = Array.from({ length: 15 }, (_, i) => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.0195, 18, 12), null); m.position.set(-0.645 + i * 0.041, -(HW + SPEC.jaw + SPEC.depth + 0.085) - 0.014, -0.105); m.visible = false; world3.add(m); return m; });
 buildTableMesh();
 
 // ---------- Balls, cue and guide ----------
@@ -310,8 +302,8 @@ const SETUPS = [
 
 // ---------- Game state ----------
 let world = new World(table, feel, []);
-let aim = 0, spin = { x: 0, y: 0 }, elUser = 0, power = 0, busy = false, hand = false, topView = false, shots = 0;
-let before = null, strike = null, camLift = 0, camH = 0.36, shotDir = 0, shotPos = [0, 0], dirty = 30, aimDirty = true;
+let aim = 0, spin = { x: 0, y: 0 }, elUser = 0, power = 0, busy = false, hand = false, topView = false, walk = false, shots = 0;
+let before = null, strike = null, camH = 0.36, shotDir = 0, shotPos = [0, 0], dirty = 30, aimDirty = true;
 let mode = 'menu', kind = '', opp = null, frame = null, chalks = [1, 1], cpu = null, ended = false, log = null, visit = 0, chalking = 0, cueEl = 0.07;
 const cue = () => world.balls[0];
 const poke = (n = 3) => { dirty = Math.max(dirty, n); };
@@ -352,11 +344,12 @@ function resume(g) {
   mode = 'play'; kind = g.kind; opp = REGULARS.find(r => r.id === g.opp) || null; frame = g.frame; chalks = g.chalks; shots = g.shots; visit = g.visit || 0;
   setTable([]); world.balls = g.balls.map(b => ({ ...b })); hand = g.hand; syncMeshes(); setSpin(0, 0); aimAtNearest(); nextTurn(true); ui(); aimDirty = true; poke(60);
 }
-function toMenu() { if (mode === 'play') saveGame(); mode = 'menu'; cpu = null; busy = false; strike = null; topView = false; say(''); ui(); poke(60); }
+function toMenu() { if (mode === 'play') saveGame(); mode = 'menu'; cpu = null; busy = false; strike = null; topView = walk = false; say(''); ui(); poke(60); }
 const pick = a => a[Math.floor(Math.random() * a.length)];
 function aimAtNearest() { const c = cue(); let d = 9; for (const b of world.balls) if (b !== c && b.on) { const e = Math.hypot(b.x - c.x, b.y - c.y); if (e < d) { d = e; aim = Math.atan2(b.y - c.y, b.x - c.x); } } }
 
 function nextTurn(quiet) {
+  if (!isCpu(frame.turn)) { watch.held = false; watch.pitch = 0.62; settling = 0.9; }
   if (!frame || frame.over) return;
   if (isCpu(frame.turn)) cpu = { gen: think(world, frame, opp), phase: 'think', t: 0, res: null };
   else { cpu = null; if (kind === 'two' && !quiet) aimDirty = true; }
@@ -369,7 +362,7 @@ function runCpu(dt) {
     if (cpu.res && cpu.t > 0.9) {
       const r = cpu.res; if (r.place) { const c = cue(); c.x = r.place.x; c.y = r.place.y; }
       let d = r.aim - aim; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-      hand = false; setSpin(0, r.vert); Object.assign(cpu, { phase: 'aim', t: 0, from: aim, by: d, p: clamp(powerFor(r.speed), 0.04, 1) });
+      hand = false; setSpin(r.side || 0, r.vert); Object.assign(cpu, { phase: 'aim', t: 0, from: aim, by: d, p: clamp(powerFor(r.speed), 0.04, 1) });
     }
   } else if (cpu.phase === 'aim') {
     const k = Math.min(1, cpu.t / 0.9), e = k * k * (3 - 2 * k); aim = cpu.from + cpu.by * e; if (k === 1) { cpu.phase = 'pull'; cpu.t = 0; }
@@ -388,7 +381,7 @@ function shoot(p, byCpu) {
     strike.speed *= 0.22 + Math.random() * 0.2; strike.dir += s * (0.06 + Math.random() * 0.16); strike.side *= 0.2; strike.vert *= 0.1;
   }
   if (!byCpu && set.chk) chalks[seat()] = Math.max(0, chalks[seat()] - chalkWear(off, p) * (mis ? 2 : 1));
-  cpu = null; busy = true; hand = false; shots++; shotDir = strike.dir; shotPos = [cue().x, cue().y]; log = { first: null, potted: [], cueIn: false };
+  cpu = null; busy = true; hand = false; shots++; shotDir = strike.dir; if (!byCpu && !walk) { watch.a = strike.dir; watch.held = false; watch.pitch = 0.62; } shotPos = [cue().x, cue().y]; log = { first: null, potted: [], cueIn: false };
   aimDirty = true; say(''); ui(); poke(60);
 }
 function contact() { // the moment the tip meets the ball
@@ -493,14 +486,16 @@ function runChalk(dt) {
 }
 
 // ---------- Aim guide: runs the real physics ahead of the shot ----------
+// 3 full, 2 short, 1 line and ghost ball, 0 just a stub, -1 off. On Auto, better opponents give you less.
+const guide = () => set.aim === 3 ? (opp ? opp.guide : 3) : set.aim ? set.aim + 1 : -1;
 function predict() {
   aimDirty = false;
-  const show = canPlay() && set.aim > 0;
+  const lv = guide(), show = canPlay() && lv >= 0;
   ghost.visible = false; lineAim.set([]); lineObj.set([]); lineCue.set([]);
   if (!show) return;
   const w = world.clone(), c = w.balls[0], path = [[c.x, c.y]], cp = [], op = [];
   w.strike(c, aim, speedOf(power > 0.03 ? power : 0.42), spin.x, spin.y, angleNow());
-  const cap = set.aim === 2 ? 0.34 : 0.1; let obj = null, cl = 0, ol = 0, ended = false;
+  const cap = lv === 3 ? 0.34 : lv === 2 ? 0.1 : 0; let obj = null, cl = 0, ol = 0, ended = false;
   for (let i = 1; i < 9000; i++) {
     if (!w.step()) break;
     if (!obj) {
@@ -517,6 +512,8 @@ function predict() {
     }
   }
   const thin = p => { const k = Math.ceil(p.length / 380); return k < 2 ? p : p.filter((_, i) => i % k === 0 || i === p.length - 1); };
+  if (lv === 0) { ghost.visible = false; let l = 0, i = 1; for (; i < path.length && l < 0.32; i++) l += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); if (l > 0.32) { const [a, b] = [path[0], path[i - 1]], d = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.min(1, 0.32 / d); path.length = 1; path.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]); } }
+  if (lv < 2) { op.length = 0; cp.length = 0; }
   lineAim.set(thin(path)); lineObj.set(thin(op), 0.0024); lineCue.set(thin(cp), 0.0024);
 }
 
@@ -530,6 +527,7 @@ function audio() {
     master = ac.createDynamicsCompressor(); master.connect(ac.destination);
   }
   if (ac.state !== 'running') ac.resume().catch(() => {});
+  murmur();
 }
 function burst(freq, q, dur, vol, type = 'bandpass', delay = 0) {
   if (!ac || !set.snd || vol < 0.003) return;
@@ -553,6 +551,25 @@ function sounds(ev) {
   }
 }
 
+// Pub noise: a dozen made-up voices talking over each other in the next room, rendered once then looped
+let hum = null, humming = false;
+async function murmur() {
+  const want = set.pub && set.snd && ac && mode !== undefined;
+  if (hum) { hum.gain.setTargetAtTime(want ? 0.5 : 0, ac.currentTime, 0.4); return; }
+  if (!want || humming) return; humming = true;
+  try {
+    const sr = 22050, T = 14, F = 1.5, off = new OfflineAudioContext(1, sr * (T + F), sr), out = off.createBiquadFilter(); out.type = 'lowpass'; out.frequency.value = 1100; out.connect(off.destination);
+    for (let v = 0; v < 13; v++) {
+      const o = off.createOscillator(), a = off.createBiquadFilter(), b = off.createBiquadFilter(), g = off.createGain(), base = v % 3 ? 95 + Math.random() * 45 : 170 + Math.random() * 50, vol = 0.05 + Math.random() * 0.1; o.type = 'sawtooth';
+      a.type = b.type = 'bandpass'; a.Q.value = 5; b.Q.value = 7; g.gain.value = 0; let t = Math.random() * 2;
+      while (t < T + F) { const words = 3 + Math.random() * 12; for (let i = 0; i < words && t < T + F; i++) { const d = 0.09 + Math.random() * 0.16; o.frequency.setTargetAtTime(base * (1.18 - 0.35 * i / words + Math.random() * 0.12), t, 0.03); a.frequency.setTargetAtTime(300 + Math.random() * 450, t, 0.025); b.frequency.setTargetAtTime(900 + Math.random() * 1100, t, 0.025); g.gain.setTargetAtTime(vol * (0.4 + Math.random()), t, 0.02); g.gain.setTargetAtTime(vol * 0.06, t + d * 0.7, 0.03); t += d; } g.gain.setTargetAtTime(0, t, 0.05); t += 0.4 + Math.random() * 2.6; }
+      o.connect(a).connect(g); o.connect(b).connect(g); g.connect(out); o.start();
+    }
+    const raw = (await off.startRendering()).getChannelData(0), n = sr * T, f = sr * F, buf = ac.createBuffer(1, n, sr), d = buf.getChannelData(0); let pk = 0;
+    for (let i = 0; i < n; i++) { const k = i / f; d[i] = i < f ? raw[i] * k + raw[n + i] * (1 - k) : raw[i]; pk = Math.max(pk, Math.abs(d[i])); } for (let i = 0; i < n; i++) d[i] *= 0.22 / (pk || 1);
+    const src = ac.createBufferSource(); src.buffer = buf; src.loop = true; hum = ac.createGain(); hum.gain.value = 0; src.connect(hum).connect(ac.destination); src.start(); murmur();
+  } catch { humming = false; }
+}
 const squeak = () => { for (let i = 0; i < 4; i++) burst(2300 + (i % 2) * 700, 5, 0.12, 0.3, 'bandpass', i * 0.15); };
 const miscueSound = () => { burst(3800, 3, 0.07, 1.1); tone(1500, 0.05, 0.3); tone(900, 0.09, 0.2, 0.02); };
 const bell = () => { for (const [f, d] of [[1240, 0], [1240, 0.28]]) { tone(f, 0.9, 0.22, d); tone(f * 2.76, 0.4, 0.07, d); } };
@@ -567,7 +584,7 @@ function say(t, quote) {
 const pip = (c, gone) => { const i = document.createElement('i'); i.style.background = c === 'black' ? '#000' : COL[c]; if (gone) i.className = 'gone'; return i; };
 function ui() {
   const B = document.body.classList; B.toggle('busy', !canPlay()); B.toggle('topv', topView); B.toggle('menu', mode === 'menu'); B.toggle('match', !!frame && mode !== 'menu');
-  $('bView').textContent = topView ? 'Cue view' : 'Top view'; $('bRetry').disabled = !before; $('bRetry').hidden = kind !== 'prac'; $('bMenu').textContent = kind === 'prac' ? 'Shots' : 'Menu';
+  $('bView').textContent = topView ? 'Walk round' : walk ? 'Cue view' : 'Top view'; $('bRetry').disabled = !before; $('bRetry').hidden = kind !== 'prac'; $('bMenu').textContent = kind === 'prac' ? 'Shots' : 'Menu';
   $('tray').replaceChildren(...world.balls.filter(b => !b.on && !b.fall && b.kind !== 'cue').map(b => pip(b.kind)));
   if (frame) for (const i of [0, 1]) {
     const el = $('p' + i), col = frame.colour[i], on = frame.turn === i && !frame.over; el.classList.toggle('on', on);
@@ -577,9 +594,13 @@ function ui() {
     else if (!n) { const s = document.createElement('span'); s.textContent = 'On the black'; d.replaceChildren(pip('black'), s); }
     else d.replaceChildren(...Array.from({ length: 7 }, (_, k) => pip(col, k >= n)));
   }
+  const down = world.balls.filter(b => !b.on && !b.fall && b.kind !== 'cue'); rackBalls.forEach((m, i) => { m.visible = !!down[i]; if (down[i]) m.material = bMat[down[i].kind]; });
+  const key = store.streak + '/' + store.best; if (key !== boardKey) { boardKey = key; pub.chalkboard({ streak: store.streak, best: store.best, next: REGULARS[store.streak % REGULARS.length].name }); }
   if (mode === 'menu') home(); else drawFine();
   setPower(power); showChalk();
 }
+let boardKey = '';
+document.fonts?.load?.('800 40px Rokkitt').then(() => { boardKey = ''; ui(); poke(); }).catch(() => {});
 function home() {
   const g = store.game, r = $('mResume'), n = REGULARS[store.streak % REGULARS.length]; r.hidden = !g;
   if (g) r.textContent = g.kind === 'two' ? 'Carry on: two players' : `Carry on against ${REGULARS.find(x => x.id === g.opp)?.name}`;
@@ -643,21 +664,22 @@ document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e =
 $('chalk').onclick = chalkUp; $('chalk2').onclick = chalkUp;
 $('fEl').oninput = e => { elUser = e.target.value / 57.3; setSpin(spin.x, spin.y); };
 $('bMenu').onclick = () => kind === 'prac' ? open('sPrac') : toMenu(); $('bSet').onclick = $('mSet').onclick = () => open('sTable'); $('mHelp').onclick = () => open('sHelp');
-$('bRetry').onclick = retry; $('bView').onclick = () => { topView = !topView; ui(); poke(90); };
+$('bRetry').onclick = retry; $('bView').onclick = () => { if (topView) { topView = false; walk = true; watch.a = camAim; watch.pitch = 0.5; say('Drag to walk round the table. The wheel still aims.'); } else if (walk) walk = false; else topView = true; ui(); poke(90); };
 const item = (list, name, note, go) => { const b = document.createElement('button'); b.textContent = name; if (note) { const n = document.createElement('small'); n.textContent = note; b.append(n); } b.onclick = () => { b.closest('.sheet').classList.remove('on'); audio(); go(); }; $(list).append(b); };
 SETUPS.forEach((s, i) => item('setups', s.name, s.note, () => { load(i); if (s.hand) say('Drag the cue ball to place it behind the line'); }));
 item('setups', 'Main menu', '', toMenu);
-REGULARS.forEach(r => item('regs', r.name, r.note, () => startMatch('one', r)));
+const GUIDES = ['almost no aim guide', 'line and ghost ball only', 'short aim guide', 'full aim guide'];
+REGULARS.forEach(r => item('regs', r.name, `${r.note} You get ${/^[aeiou]/.test(GUIDES[r.guide]) ? '' : 'the '}${GUIDES[r.guide]}.`.replace('the line', 'the line').replace('the short', 'a short').replace('the full', 'the full'), () => startMatch('one', r)));
 $('mResume').onclick = () => { audio(); if (store.game) resume(store.game); };
 $('mStay').onclick = () => { audio(); startMatch('stay', REGULARS[store.streak % REGULARS.length]); };
 $('mPick').onclick = () => open('sPick'); $('mPrac').onclick = () => open('sPrac'); $('mTwo').onclick = () => { audio(); startMatch('two', null); };
-const SEGS = [['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
+const SEGS = [['segPub', 'pub'], ['segGfx', 'gfx'], ['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
 const SL = { fCloth: ['cloth', 'oCloth', ['Slow', 'Pub normal', 'Fast']], fCush: ['cush', 'oCush', ['Dead', 'Pub normal', 'Lively']], fSpin: ['spin', 'oSpin', ['Less', 'Pub normal', 'More']], fPock: ['pock', 'oPock', ['Tighter', 'Pub normal', 'Bigger']] };
 function syncSet() {
   for (const id in SL) { const [k, o, n] = SL[id], d = set[k] - 5; $(id).value = set[k]; $(o).textContent = d === 0 ? n[1] : `${n[d < 0 ? 0 : 2]} ${Math.abs(d)}`; }
   for (const [id, k] of SEGS) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === set[k]));
 }
-function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; ui(); aimDirty = true; poke(); }
+function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; applyGfx(); murmur(); ui(); aimDirty = true; poke(); }
 for (const id in SL) $(id).oninput = e => { set[SL[id][0]] = +e.target.value; changed(id === 'fPock'); };
 for (const [id, k] of SEGS) $(id).onclick = e => { const b = e.target.closest('button'); if (b) { set[k] = +b.dataset.v; changed(); audio(); } };
 $('defaults').onclick = () => { for (const k of ['cloth', 'cush', 'spin', 'pock']) set[k] = DEF[k]; changed(true); };
@@ -682,12 +704,14 @@ function toTable(e, z) {
 { let grab = '', lx = 0, ly = 0, sx = 0, sy = 0, t0 = 0, la = 0, moved = false;
   const angle = e => { const c = toScreen(cue().x, cue().y, cue().r); return Math.atan2(-(e.clientY - c[1]), e.clientX - c[0]); };
   drag(view, e => {
-    lx = sx = e.clientX; ly = sy = e.clientY; t0 = performance.now(); moved = false; grab = canPlay() ? 'aim' : ''; la = angle(e);
-    if (canPlay() && hand) { const c = toScreen(cue().x, cue().y, cue().r); if (Math.hypot(e.clientX - c[0], e.clientY - c[1]) < 44) grab = 'place'; }
+    lx = sx = e.clientX; ly = sy = e.clientY; t0 = performance.now(); moved = false; grab = watching() ? 'orbit' : canPlay() ? 'aim' : ''; la = angle(e);
+    if (canPlay() && hand && grab) { const c = toScreen(cue().x, cue().y, cue().r); if (Math.hypot(e.clientX - c[0], e.clientY - c[1]) < 44) grab = 'place'; }
   }, e => {
     if (Math.hypot(e.clientX - sx, e.clientY - sy) > 7) moved = true;
-    if (!grab || !canPlay()) return;
+    if (!grab) return;
     const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+    if (grab === 'orbit') { if (moved) { watch.a -= dx * 0.0065; watch.pitch = clamp(watch.pitch + dy * 0.005, 0.16, 1.35); watch.held = true; poke(40); } return; }
+    if (!canPlay()) return;
     if (grab === 'place') {
       const p = toTable(e, cue().r); if (!p) return; const c = cue();
       const x = clamp(p[0], -HL + c.r + 0.002, BAULK - 0.001), y = clamp(p[1], -HW + c.r + 0.002, HW - c.r - 0.002);
@@ -700,7 +724,7 @@ function toTable(e, z) {
       turn(-dx * 0.0011 * clamp(0.45 + Math.abs(dx) / 7, 0.45, 2.6)); camH = clamp(camH + dy * 0.0016, 0.13, 0.95); poke(20);
     }
   }, (e, ok) => {
-    if (!ok || moved || grab !== 'aim' || !canPlay() || performance.now() - t0 > 350) return;
+    if (!ok || moved || !grab || !canPlay() || performance.now() - t0 > 350) return;
     let best = 40, hit = null; // tap a ball to line up on it
     for (const b of world.balls) if (b.on && b !== cue()) { const s = toScreen(b.x, b.y, b.r), d = Math.hypot(e.clientX - s[0], e.clientY - s[1]); if (d < best) { best = d; hit = b; } }
     if (hit) { aim = Math.atan2(hit.y - cue().y, hit.x - cue().x); aimDirty = true; poke(40); }
@@ -715,12 +739,15 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 // ---------- Camera ----------
 const cp = new THREE.Vector3(0, 2, 1), ct = new THREE.Vector3(), cu = new THREE.Vector3(0, 1, 0);
 const gp = new THREE.Vector3(), gt = new THREE.Vector3(), gu = new THREE.Vector3();
+// The watching camera: used while balls are moving, on the other player's turn, and in Walk round
+const watch = { a: 0, pitch: 0.62, held: false }; let settling = 0;
+const watching = () => mode !== 'menu' && !topView && (walk || !!cpu || ended || (busy && strike && strike.t > 0.22));
 let snap = true, gf = 46, camAim = 0, orbit = 2.2; const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 function camera(dt) {
   const W = innerWidth, H = innerHeight, tall = H > W * 1.05;
   const near = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
   if (mode === 'menu') { // slow drift round the table behind the menu
-    const a = orbit, r = tall ? 2.1 : 1.7; gf = tall ? 50 : 42; gu.set(0, 1, 0); gp.set(Math.cos(a) * r, 0.95, Math.sin(a) * r); gt.set(0, tall ? -0.12 : -0.05, 0);
+    const a = orbit, r = tall ? 2.1 : 1.7; gf = tall ? 50 : 42; gu.set(0, 1, 0); gp.set(Math.cos(a) * r * 1.05, 0.62, Math.sin(a) * r); gt.set(0, tall ? 0.22 : 0.1, 0);
   } else if (topView) {
     gf = 30; const TL = SPEC.L + 0.29, TW = SPEC.W + 0.29, t2 = Math.tan(gf * Math.PI / 360);
     // Centred between the buttons and the controls. On a phone the power bar may cover a little of the wood, never the cushion.
@@ -730,21 +757,38 @@ function camera(dt) {
     if (tall) { gt.set(oy, 0, -ox); gu.set(1, 0, 0); } else { gt.set(-ox, 0, -oy); gu.set(0, 0, -1); }
     if (tall) { gt.x = oy; gt.z = -ox; }
     gp.copy(gt); gp.y = dist;
+  } else if (watching()) { // stand back far enough to keep every ball in shot, from whichever side you choose
+    if (!watch.held && (cpu || strike)) watch.a += near(watch.a, cpu ? aim : shotDir) * (1 - Math.exp(-dt * 1.6));
+    gf = tall ? 56 : 42; gu.set(0, 1, 0);
+    const tv = Math.tan(gf * Math.PI / 360) * (tall ? 0.66 : 0.72), th = Math.tan(gf * Math.PI / 360) * W / H * (canPlay() ? 0.74 : 0.87), ca = Math.cos(watch.a), sa = Math.sin(watch.a);
+    let p = watch.pitch, r = 2;
+    for (let i = 0; i < 4; i++) {
+      const cq = Math.cos(p), sq = Math.sin(p); r = 0;
+      for (const x of [-HL - 0.06, HL + 0.06]) for (const y of [-HW - 0.06, HW + 0.06]) { const f = x * ca + y * sa, side = Math.abs(x * sa - y * ca); r = Math.max(r, side / th - f * cq, Math.abs(f * sq) / tv - f * cq); }
+      if (r * cq > 2.35) p = Math.min(1.35, Math.acos(Math.min(1, 2.35 / r))); // no room to step back: look from higher up
+    }
+    const cq = Math.cos(p), sq = Math.sin(p); gt.set(0, tall ? -0.02 : -0.06, 0); gp.set(-ca * r * cq, sq * r, sa * r * cq); camAim = watch.a;
   } else {
     const a = busy ? shotDir : aim, b = busy ? { x: shotPos[0], y: shotPos[1] } : cue();
-    camAim += near(camAim, a) * (snap ? 1 : 1 - Math.exp(-dt * (cpu ? 5 : 16)));
-    const c = Math.cos(camAim), s = Math.sin(camAim), lift = camLift, h = camH + lift * 0.62, back = 0.52 + camH * 0.75 + lift * 0.5, over = busy ? 0 : 0.0238 + back * Math.tan(cueEl) + 0.13;
+    camAim += near(camAim, a) * (snap ? 1 : 1 - Math.exp(-dt * 16));
+    const c = Math.cos(camAim), s = Math.sin(camAim), h = camH, back = 0.52 + camH * 0.75, over = busy ? 0 : 0.0238 + back * Math.tan(cueEl) + 0.13;
     gf = tall ? 56 : 42; gu.set(0, 1, 0);
     gp.set(b.x - c * back, Math.max(h, over), -(b.y - s * back));     // stay above a raised cue
-    const ahead = 0.42 - lift * 0.05; gt.set(b.x + c * ahead, 0.0, -(b.y + s * ahead));
+    gt.set(b.x + c * 0.42, 0, -(b.y + s * 0.42));
     if (tall) gt.y -= 0.04 + camH * 0.12;
   }
-  const k = snap ? 1 : 1 - Math.exp(-dt * (topView ? 7 : 12)); snap = false;
+  const k = snap ? 1 : 1 - Math.exp(-dt * (topView ? 7 : watching() ? (watch.held ? 11 : 4.5) : settling > 0 ? 5 : 12)); snap = false; settling -= dt;
   const move = cp.distanceTo(gp) + ct.distanceTo(gt) + cu.distanceTo(gu);
   cp.lerp(gp, k); ct.lerp(gt, k); cu.lerp(gu, k).normalize(); cam.fov += (gf - cam.fov) * k;
   cam.position.copy(cp); cam.up.copy(cu); cam.lookAt(ct); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
-  scene.fog.near = cp.length() + 1.6; scene.fog.far = scene.fog.near + 4;
+  pub.overhead.visible = cam.position.y < 1.02;
   if (move > 0.0008) poke();
+}
+function applyGfx() { // Low draws fewer pixels and softer shadows, for older phones
+  const hi = !!set.gfx, pr = Math.min(devicePixelRatio || 1, hi ? 2 : 1.25), sz = hi ? 2048 : 1024;
+  if (renderer.getPixelRatio() !== pr) { renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); }
+  if (lamp.shadow.mapSize.x !== sz) { lamp.shadow.mapSize.set(sz, sz); lamp.shadow.map?.dispose(); lamp.shadow.map = null; }
+  if (!!clothMat.bumpMap !== hi) { clothMat.bumpMap = hi ? fluff : null; clothMat.needsUpdate = true; }
 }
 function resize() { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; drawFine(); setPower(power); snap = true; poke(5); }
 addEventListener('resize', resize);
@@ -795,19 +839,18 @@ function tick(dt) {
   if (chalking) runChalk(dt);
   if (dustT > 0) runDust(dt);
   if (mode === 'menu' && !still) { orbit += dt * 0.05; poke(); }
-  const lt = cpu || (busy && strike && strike.t > 0.25) ? 1 : 0; if (Math.abs(lt - camLift) > 0.002) { camLift += (lt - camLift) * (1 - Math.exp(-dt * 2.6)); poke(); }
   if (dirty <= 0 && !aimDirty) return;
   dirty--; if (aimDirty) predict();
   if (!busy && mode !== 'menu') { const e = angleNow(), d = e - cueEl; cueEl += d * (1 - Math.exp(-dt * (d > 0 ? 30 : 9))); if (Math.abs(d) > 0.002) poke(); else cueEl = e; }
-  camera(dt); draw();
+  pub.blink(performance.now() / 1000); camera(dt); draw();
 }
 
 // ---------- Start, keeping the table if the page reloads itself ----------
-syncSet(); syncLook(); paintMarks();
+syncSet(); syncLook(); paintMarks(); applyGfx();
 setTable(SETUPS[0].go());
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ v: 4, game: serial(), topView }));
-const boot = d => { if (d?.v === 4 && d.game?.balls?.length) { topView = !!d.topView; resume(d.game); } ui(); resize(); };
+hot?.snapshot?.(() => ({ v: 4, game: serial(), topView, walk, watch }));
+const boot = d => { if (d?.v === 4 && d.game?.balls?.length) { topView = !!d.topView; walk = !!d.walk; Object.assign(watch, d.watch); resume(d.game); } ui(); resize(); };
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
 if (!window.__noLoop) requestAnimationFrame(frameLoop);
-window.pool = { zoom(b) { const p = b ? cueG.position : meshes[0].position; cam.position.set(p.x - 0.16, 0.12, -p.y + 0.1); cam.up.set(0, 1, 0); cam.fov = 24; cam.lookAt(p.x, p.z, -p.y); cam.updateProjectionMatrix(); renderer.render(scene, cam); }, cam, think, tick, load, shoot, setSpin, startMatch, toMenu, resume, chalkUp, REGULARS, serial, get world() { return world; }, get busy() { return busy; }, get cpu() { return cpu; }, get frame() { return frame; }, get ended() { return ended; }, get chalks() { return chalks; }, set aim(a) { aim = a; aimDirty = true; }, get aim() { return aim; }, set hand(h) { hand = h; } };
+window.pool = { info: () => ({ ...renderer.info.render }), raw: () => renderer.render(scene, cam), watch, pub, get walk() { return walk; }, zoom(b) { const p = b ? cueG.position : meshes[0].position; cam.position.set(p.x - 0.16, 0.12, -p.y + 0.1); cam.up.set(0, 1, 0); cam.fov = 24; cam.lookAt(p.x, p.z, -p.y); cam.updateProjectionMatrix(); renderer.render(scene, cam); }, cam, think, tick, load, shoot, setSpin, startMatch, toMenu, resume, chalkUp, REGULARS, serial, get world() { return world; }, get busy() { return busy; }, get cpu() { return cpu; }, get frame() { return frame; }, get ended() { return ended; }, get chalks() { return chalks; }, set aim(a) { aim = a; aimDirty = true; }, get aim() { return aim; }, set hand(h) { hand = h; } };
