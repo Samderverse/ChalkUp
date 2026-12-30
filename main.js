@@ -14,13 +14,16 @@ const SPEC = UK, HL = SPEC.L / 2, HW = SPEC.W / 2;
 const BAULK = -HL + SPEC.L / 5, SPOT = SPEC.L / 4;
 
 // ---------- Settings ----------
-const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 3, clk: 45, bo: 1, mus: 1, snd: 1, pub: 0, gfx: 1, v: 5, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
+const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 3, clk: 45, bo: 1, mus: 5, snd: 1, pub: 5, gfx: 1, v: 7, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
 const CHALKS = ['#3f86c6', '#3f9e63', '#c9463f', '#8a5cc2', '#e08a35', '#e2709c', '#e0b430'];
 const CUES = [['#d9ab66', '#1b1010'], ['#8a5630', '#2a0d0a'], ['#e3c592', '#8f1f25'], ['#c9a877', '#1f4b6b'], ['#f0d9a6', '#c79a4b']]; // shaft, butt
 const CLOTHS = ['#075a35', '#0b4a78', '#7a1a26', '#4a2a6e', '#2f3438'];
 let set = { ...DEF };
 try { set = { ...DEF, ...JSON.parse(localStorage.getItem('pubpool') || '{}') }; } catch {}
-if (!(JSON.parse((() => { try { return localStorage.getItem('pubpool'); } catch {} })() || '{}').v >= 5)) set.aim = 3;   // older saves move to the new aim guide
+{ // bring older saves up to date
+  let old = 7; try { const q = localStorage.getItem('pubpool'); if (q) old = JSON.parse(q).v || 0; } catch {}
+  if (old < 5) set.aim = 3; if (old < 7) { set.pub = DEF.pub; set.mus = DEF.mus; } set.v = DEF.v;
+}
 const save = () => { try { localStorage.setItem('pubpool', JSON.stringify(set)); } catch {} };
 const feel = { ...FEEL };
 let table, stdTable = false;
@@ -678,10 +681,12 @@ function audio() {
     master = ac.createDynamicsCompressor(); master.connect(ac.destination); files.load(ac);
   }
   if (ac.state !== 'running') ac.resume().catch(() => {});
-  murmur(); files.music(ac, !!set.mus);
+  playMusic(); murmur();
 }
-document.addEventListener('soundsready', () => { $('rowMus').hidden = !files.tracks; });
-document.addEventListener('visibilitychange', () => { if (ac) files.music(ac, !document.hidden && !!set.mus && !!set.snd); });
+const playMusic = () => { if (ac) files.music(ac, !document.hidden && !!set.mus && !!set.snd, set.mus / 10); };
+const showTrack = () => { $('trackN').textContent = files.own || (files.tracks ? 'Built-in music' : 'No music yet'); $('trackX').hidden = !files.own; $('trackGo').textContent = files.own ? 'Change track' : 'Pick a track'; };
+document.addEventListener('soundsready', showTrack); files.findOwn().then(showTrack);
+document.addEventListener('visibilitychange', () => { if (!ac) return; playMusic(); (document.hidden ? ac.suspend() : ac.resume()).catch(() => {}); });
 function burst(freq, q, dur, vol, type = 'bandpass', delay = 0) {
   if (!ac || !set.snd || vol < 0.003) return;
   const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
@@ -710,13 +715,15 @@ function sounds(ev) {
 }
 
 // Pub noise: a dozen made-up voices talking over each other in the next room, rendered once then looped
-let hum = null, humming = false;
+let hum = null, humming = false, humOwn = false;
 async function murmur() {
   const want = set.pub && set.snd && ac && mode !== undefined;
-  if (hum) { hum.gain.setTargetAtTime(want ? 0.5 : 0, ac.currentTime, 0.4); return; }
+  if (hum) { hum.gain.setTargetAtTime(want ? (humOwn ? 0.36 : 2) * (set.pub / 10) ** 2 : 0, ac.currentTime, 0.4); return; }
   if (!want || humming) return; humming = true;
   try {
-    await files.load(ac); let own = files.get('pub'); if (own) { const src = ac.createBufferSource(); src.buffer = own; src.loop = true; hum = ac.createGain(); hum.gain.value = 0; src.connect(hum).connect(ac.destination); src.start(); return murmur(); }
+    await files.load(ac); let own = files.get('pub'); if (own) { // skip the sliver of silence MP3s add at each end, so the loop has no gap
+      const d = own.getChannelData(0); let a = 0, b = d.length - 1; while (a < b && Math.abs(d[a]) < 0.002) a++; while (b > a && Math.abs(d[b]) < 0.002) b--; humOwn = true;
+      const src = ac.createBufferSource(); src.buffer = own; src.loop = true; src.loopStart = a / own.sampleRate; src.loopEnd = b / own.sampleRate; hum = ac.createGain(); hum.gain.value = 0; src.connect(hum).connect(ac.destination); src.start(); return murmur(); }
     const sr = 22050, T = 14, F = 1.5, off = new OfflineAudioContext(1, sr * (T + F), sr), out = off.createBiquadFilter(); out.type = 'lowpass'; out.frequency.value = 1100; out.connect(off.destination);
     for (let v = 0; v < 13; v++) {
       const o = off.createOscillator(), a = off.createBiquadFilter(), b = off.createBiquadFilter(), g = off.createGain(), base = v % 3 ? 95 + Math.random() * 45 : 170 + Math.random() * 50, vol = 0.05 + Math.random() * 0.1; o.type = 'sawtooth';
@@ -830,17 +837,20 @@ const item = (list, name, note, go) => { const b = document.createElement('butto
 SETUPS.forEach((s, i) => item('setups', s.name, s.note, () => { load(i); if (s.hand) say('Drag the cue ball to place it behind the line'); }));
 item('setups', 'Main menu', '', toMenu);
 const GUIDES = ['almost no aim guide', 'line and ghost ball only', 'short aim guide', 'full aim guide'];
+for (const [id, k, out] of [['fMus', 'mus', 'oMus'], ['fPub', 'pub', 'oPub']]) { const show = () => { $(id).value = set[k]; $(out).textContent = set[k] || 'Off'; }; show(); $(id).oninput = e => { set[k] = +e.target.value; show(); save(); audio(); murmur(); playMusic(); }; }
+$('trackGo').onclick = () => $('trackF').click(); $('trackX').onclick = async () => { await files.setOwn(ac, null); showTrack(); };
+$('trackF').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!set.mus) { set.mus = 5; save(); $('fMus').value = 5; $('oMus').textContent = 5; } audio(); const kept = await files.setOwn(ac, f); playMusic(); showTrack(); if (!kept) $('trackN').textContent = f.name + ' (this visit only)'; };
 const listRegs = () => { $('regs').replaceChildren(); REGULARS.forEach(r => { const q = store.rec[r.id]; item('regs', r.name + (q ? `  ${q[0]}\u2013${q[1]}` : ''), `${r.note} You get ${/^[aeiou]/.test(GUIDES[r.guide]) ? '' : 'the '}${GUIDES[r.guide]}.`.replace('the line', 'the line').replace('the short', 'a short').replace('the full', 'the full'), () => startMatch('one', r)); }); };
 $('mResume').onclick = () => { audio(); if (store.game) resume(store.game); };
 $('mStay').onclick = first(() => startMatch('stay', REGULARS[store.streak % REGULARS.length])); $('mDay').onclick = first(startDaily); $('mLesson').onclick = () => { audio(); $('sHelp').classList.remove('on'); startLesson(null); };
 $('mPick').onclick = first(() => { if (mode !== 'menu') toMenu(); listRegs(); open('sPick'); }); $('mPrac').onclick = () => open('sPrac'); $('mTwo').onclick = first(() => { if (mode !== 'menu') toMenu(); open('sTwo'); }); $('twoGo').onclick = () => { $('sTwo').classList.remove('on'); audio(); startMatch('two', null); };
-const SEGS = [['segClk', 'clk'], ['segBo', 'bo'], ['segBo2', 'bo'], ['segMus', 'mus'], ['segPub', 'pub'], ['segGfx', 'gfx'], ['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
+const SEGS = [['segClk', 'clk'], ['segBo', 'bo'], ['segBo2', 'bo'], ['segGfx', 'gfx'], ['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
 const SL = { fCloth: ['cloth', 'oCloth', ['Slow', 'Pub normal', 'Fast']], fCush: ['cush', 'oCush', ['Dead', 'Pub normal', 'Lively']], fSpin: ['spin', 'oSpin', ['Less', 'Pub normal', 'More']], fPock: ['pock', 'oPock', ['Tighter', 'Pub normal', 'Bigger']] };
 function syncSet() {
   for (const id in SL) { const [k, o, n] = SL[id], d = set[k] - 5; $(id).value = set[k]; $(o).textContent = d === 0 ? n[1] : `${n[d < 0 ? 0 : 2]} ${Math.abs(d)}`; }
   for (const [id, k] of SEGS) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === set[k]));
 }
-function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; applyGfx(); murmur(); if (ac) files.music(ac, !!set.mus && !!set.snd); if (clockOn() && clock.left > set.clk) clock.left = set.clk; ui(); aimDirty = true; poke(); }
+function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; applyGfx(); murmur(); playMusic(); if (clockOn() && clock.left > set.clk) clock.left = set.clk; ui(); aimDirty = true; poke(); }
 for (const id in SL) $(id).oninput = e => { set[SL[id][0]] = +e.target.value; changed(id === 'fPock'); };
 for (const [id, k] of SEGS) $(id).onclick = e => { const b = e.target.closest('button'); if (b) { set[k] = +b.dataset.v; changed(); audio(); } };
 $('defaults').onclick = () => { for (const k of ['cloth', 'cush', 'spin', 'pock']) set[k] = DEF[k]; changed(true); };

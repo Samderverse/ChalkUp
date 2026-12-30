@@ -55,6 +55,8 @@ Example:
 }
 ```
 
-Give a sound several files and one is picked at random each time. Volume follows how hard the ball was hit. MP3 works everywhere, but OGG may not play on iPhones. Trim any silence from the start, or hits will sound late. Only use sounds you have the right to publish.
+The game comes with sounds for `strike`, `ball`, `pot`, `return` and `pub`. Sources: pool sounds by Sound Effect and Non Copyright Music, pub ambience by SoundTrekker (as used in Tilt).
+
+Give a sound several files and one is picked at random each time. Volume follows how hard the ball was hit. WAV is best for short hits and MP3 for long tracks. OGG may not play on iPhones. Trim any silence from the start, or hits will sound late. Only use sounds you have the right to publish.
 
 Scores and settings are saved on each player's own device.

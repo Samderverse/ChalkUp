@@ -1,14 +1,14 @@
 {
-  "strike": "",
-  "ball": "",
+  "strike": ["strike-1.wav", "strike-2.wav", "strike-3.wav"],
+  "ball": ["click-1.wav", "click-2.wav", "click-3.wav", "click-4.wav", "click-5.wav"],
   "cushion": "",
-  "pot": "",
-  "return": "",
+  "pot": ["pot-1.wav", "pot-2.wav", "pot-3.wav"],
+  "return": "return.wav",
   "chalk": "",
   "miscue": "",
   "tick": "",
   "timeup": "",
   "win": "",
-  "pub": "",
+  "pub": "pub.mp3",
   "music": []
 }

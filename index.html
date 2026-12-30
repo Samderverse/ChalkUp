@@ -138,9 +138,9 @@ input[type=range]{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:
   <button class="wide" id="mLesson" style="margin-bottom:14px">Show me, it takes a minute</button>
   <ul><li>Drag on the table to aim, or tap a ball to line up on it. The ridged wheel is for fine aim.</li><li>Pull the power bar down and let go. Push it back up to cancel.</li><li>Tap the white ball to choose where to strike it. Low screws back, high follows on, left and right add side.</li><li>Raise the cue and add side to swerve round a ball.</li><li>While balls are moving, or it’s their turn, drag to look round the table. To do that before your own shot, tap the view button twice for Walk.</li></ul>
   <h3>Chalk</h3><p>Chalk wears off as you play, faster with heavy spin and power. The ring on the spin picker shows how far out you can safely strike. Go past it and you risk a miscue. Centre-ball shots are always safe. Tap the cube to chalk up.</p>
-  <h3>House rules</h3><ul><li>Reds or yellows are decided by the first clean pot. Clear yours, then pot the black.</li><li>It’s a foul to go in-off, miss everything, hit the wrong ball first or pot the other colour.</li><li>A foul gives two shots. The first is a free shot, so you can hit either colour. If you miss it you get one more. If you pot, you carry on as normal and the extra shot is gone.</li><li>After an in-off, the cue ball goes anywhere behind the line.</li><li>You only get one shot on the black, unless you change that in Settings.</li><li>Pot the black early, or foul while potting it, and you lose.</li></ul>
+  <h3>House rules</h3><ul><li>Reds or yellows are decided by the first clean pot after the break. Anything that drops off the break doesn’t count. Clear yours, then pot the black.</li><li>It’s a foul to go in-off, miss everything, hit the wrong ball first or pot the other colour.</li><li>A foul gives two shots. The first is a free shot, so you can hit either colour. If you miss it you get one more. If you pot, you carry on as normal and the extra shot is gone.</li><li>After an in-off, the cue ball goes anywhere behind the line.</li><li>You only get one shot on the black, unless you change that in Settings.</li><li>Pot the black early, or foul while potting it, and you lose.</li></ul>
   <h3>Shot clock</h3><p>You get 45 seconds a shot, as in competition pool, with a countdown from 5. Tap the clock for 15 more seconds, once a frame. Run out and it’s a foul: two shots to the other player from where the white lies. The break isn’t timed. Change it or turn it off in Settings.</p>
-  <h3>What’s new</h3><ul><li>Daily shot, the same for everyone, with a score to share</li><li>Replays, and a slow camera on the black</li><li>Shot clock, best of 3 or 5, and your record against each regular</li><li>A quick first lesson</li><li>Fixed: the extra shot after a foul no longer carries over once you pot</li><li>Lighter wear on the cloth</li><li>Tougher regulars who use side, plan ahead and play safe</li><li>Less aiming help against better players</li><li>A lived-in table and a proper pub around it</li><li>Look round the table while balls are moving</li></ul>
+  <h3>What’s new</h3><ul><li>Real pool sounds and pub ambience, and you can play your own music</li><li>Fixed: the table stays open after the break, whatever drops</li><li>Daily shot, the same for everyone, with a score to share</li><li>Replays, and a slow camera on the black</li><li>Shot clock, best of 3 or 5, and your record against each regular</li><li>A quick first lesson</li><li>Fixed: the extra shot after a foul no longer carries over once you pot</li><li>Lighter wear on the cloth</li><li>Tougher regulars who use side, plan ahead and play safe</li><li>Less aiming help against better players</li><li>A lived-in table and a proper pub around it</li><li>Look round the table while balls are moving</li></ul>
   <button class="wide" data-close style="margin-top:16px">Close</button></div></div>
 <div class="sheet" id="sTable"><div><h2>Settings</h2>
   <h3 style="margin-top:0">Your look</h3>
@@ -151,8 +151,10 @@ input[type=range]{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:
   <div>Chalk wears off</div><div class="seg" id="segChk"><button data-v="1">Yes</button><button data-v="0">No</button></div>
   <div>Shots on the black after a foul</div><div class="seg" id="segBlk"><button data-v="0">One</button><button data-v="1">Two</button></div>
   <div>Sound</div><div class="seg" id="segSnd"><button data-v="1">On</button><button data-v="0">Off</button></div>
-  <div id="rowMus" hidden><div>Music</div><div class="seg" id="segMus"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
-  <div>Pub noise</div><div class="seg" id="segPub"><button data-v="1">On</button><button data-v="0">Off</button></div>
+  <div class="row"><label for="fPub">Pub noise</label><output id="oPub"></output><input type="range" id="fPub" min="0" max="10" step="1"></div>
+  <div class="row"><label for="fMus">Music</label><output id="oMus"></output><input type="range" id="fMus" min="0" max="10" step="1"></div>
+  <p id="trackN" style="margin:0;overflow-wrap:anywhere"></p><div class="seg"><button id="trackGo">Pick a track</button><button id="trackX" hidden>Remove</button></div><input type="file" id="trackF" accept="audio/*,.mp3,.m4a" hidden>
+  <p class="credit" style="text-align:left;margin:-6px 0 14px">Plays a song from your phone. It stays on this device.</p>
   <div>Detail (try Low if it stutters)</div><div class="seg" id="segGfx"><button data-v="1">High</button><button data-v="0">Low</button></div>
   <h3>Tune the table</h3>
   <div class="row"><label for="fCloth">Cloth speed</label><output id="oCloth"></output><input type="range" id="fCloth" min="0" max="10" step="1"></div>
@@ -160,7 +162,7 @@ input[type=range]{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:
   <div class="row"><label for="fSpin">Side spin off cushions</label><output id="oSpin"></output><input type="range" id="fSpin" min="0" max="10" step="1"></div>
   <div class="row"><label for="fPock">Pocket size</label><output id="oPock"></output><input type="range" id="fPock" min="0" max="10" step="1"></div>
   <div class="seg"><button id="defaults">Reset table</button><button class="wide" data-close>Done</button></div>
-  <p class="credit">Chalk Up by Samderverse, version 6</p></div></div>
+  <p class="credit">Chalk Up by Samderverse, version 6.1<br>Pool sounds: Sound Effect and Non Copyright Music<br>Pub ambience: SoundTrekker</p></div></div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

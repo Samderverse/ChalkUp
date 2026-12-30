@@ -43,13 +43,14 @@ export function judge(f, shot, balls) {
     else { f.winner = op; f.reason = onBlack ? `${r.foul} on the black.` : 'Black went down too early.'; }
     r.msg = f.reason; return r;
   }
-  f.isBreak = false; f.hand = false;
+  const wasBreak = f.isBreak; f.isBreak = false; f.hand = false;
   if (r.foul) {
     f.turn = op; f.free = true; f.shots = visits(f, balls, op); f.hand = shot.cueIn;
     r.msg = `${r.foul}. ${f.shots === 2 ? 'Two shots' : 'One shot on the black'} to ${to(op)}.`;
     return r;
   }
-  if (!col && (got('red') > 0) !== (got('yellow') > 0)) {
+  // Colours are only decided by a pot after the break. Whatever drops off the break, the table stays open.
+  if (!col && !wasBreak && (got('red') > 0) !== (got('yellow') > 0)) {
     const c = got('red') ? 'red' : 'yellow'; f.colour[me] = c; f.colour[op] = other(c); r.claimed = true;
     r.msg = `${is(me)} on ${plural[c]}.`;
   }
@@ -59,7 +60,7 @@ export function judge(f, shot, balls) {
   if (r.pots) {
     f.shots = 1; // potting on the free shot uses it up: the extra shot never carries over
     if (mine && !leftOf(balls, mine)) { r.msg = `${is(me)} on the black.`; }
-    else if (!mine) r.msg = 'One of each. Still an open table.';
+    else if (!mine) r.msg = wasBreak ? 'Something down off the break. Still an open table.' : 'One of each. Still an open table.';
     return r;
   }
   if (--f.shots > 0) { r.msg = 'One shot left.'; return r; }
