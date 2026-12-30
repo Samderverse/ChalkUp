@@ -11,6 +11,13 @@ export function targets(f, balls) { // what the player may hit first
 }
 export const wants = (f, balls) => { const c = f.colour[f.turn]; return !c ? ['red', 'yellow'] : leftOf(balls, c) ? [c] : ['black']; };
 
+const visits = (f, balls, i) => { const c = f.colour[i]; return c && !leftOf(balls, c) && !f.carryBlack ? 1 : 2; };
+// Out of time: a foul, two shots to the other player from where the cue ball lies
+export function timeFoul(f, balls) {
+  const op = 1 - f.turn; f.turn = op; f.free = true; f.shots = visits(f, balls, op);
+  return { foul: 'Time foul', msg: `Out of time. ${f.shots === 2 ? 'Two shots' : 'One shot on the black'} to ${f.names[op] === 'You' ? 'you' : f.names[op]}.` };
+}
+
 const plural = { red: 'reds', yellow: 'yellows' };
 // shot: { first: kind hit first or null, potted: [kinds], cueIn: bool }. balls: the table after the shot.
 export function judge(f, shot, balls) {
@@ -37,9 +44,8 @@ export function judge(f, shot, balls) {
     r.msg = f.reason; return r;
   }
   f.isBreak = false; f.hand = false;
-  const visits = i => { const c = f.colour[i]; return c && !leftOf(balls, c) && !f.carryBlack ? 1 : 2; };
   if (r.foul) {
-    f.turn = op; f.free = true; f.shots = visits(op); f.hand = shot.cueIn;
+    f.turn = op; f.free = true; f.shots = visits(f, balls, op); f.hand = shot.cueIn;
     r.msg = `${r.foul}. ${f.shots === 2 ? 'Two shots' : 'One shot on the black'} to ${to(op)}.`;
     return r;
   }
@@ -51,7 +57,8 @@ export function judge(f, shot, balls) {
   r.pots = mine ? got(mine) : got('red') + got('yellow');
   f.free = false;
   if (r.pots) {
-    if (mine && !leftOf(balls, mine)) { f.shots = Math.min(f.shots, visits(me)); r.msg = `${is(me)} on the black.`; }
+    f.shots = 1; // potting on the free shot uses it up: the extra shot never carries over
+    if (mine && !leftOf(balls, mine)) { r.msg = `${is(me)} on the black.`; }
     else if (!mine) r.msg = 'One of each. Still an open table.';
     return r;
   }

@@ -14,7 +14,7 @@ export const REGULARS = [
   { id: 'mo', name: 'Maureen', note: 'Never rushes. Never gives you a thing.', err: 0.0052, side: 0, check: 3, safe: 1, guide: 2, tries: 18, pos: 0.7, pace: 0.85, chalk: '#6f58c9',
     say: { pot: ['Lovely.', 'That’ll do nicely.'], miss: ['Oh, that’s a shame.', 'I’ll leave you there, love.'], foul: ['Well, that’s not like me.'], win: ['Yours is a lemonade, is it?'], lose: ['Well played, love.'], start: ['Take your time, love.'] } },
   { id: 'len', name: 'Lenny Two Shots', note: 'Knows every rule. Quotes most of them.', err: 0.0027, side: 1, check: 4, safe: 1, guide: 1, tries: 30, pos: 1, pace: 1, chalk: '#2f9a6a',
-    say: { pot: ['Textbook.', 'Watch and learn.'], miss: ['Kicked. Did you see it kick?', 'Cloth wants a brush.'], foul: ['I’ll allow it.'], win: ['Rules are rules.'], lose: ['I’d like that checked.'], start: ['Two shots carry. Not on the black.'] } },
+    say: { pot: ['Textbook.', 'Watch and learn.'], miss: ['Kicked. Did you see it kick?', 'Cloth wants a brush.'], foul: ['I’ll allow it.'], win: ['Rules are rules.'], lose: ['I’d like that checked.'], start: ['Two shots, and they don’t carry.'] } },
   { id: 'gov', name: 'The Landlord', note: 'His pub, his table, his cue. Good luck.', err: 0.0011, side: 1, check: 5, safe: 1, guide: 0, tries: 42, pos: 1.2, pace: 1, chalk: '#c79a2e',
     say: { pot: ['Mm-hm.', 'Every time.'], miss: ['Hm. Rare.', 'Enjoy it.'], foul: ['We won’t speak of that.'], win: ['Drink up.'], lose: ['Next one’s on the house.'], start: ['Mind the cloth.'] } }
 ];

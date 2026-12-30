@@ -1,7 +1,9 @@
 import * as THREE from './three.module.min.js';
 import { World, buildTable, makeBall, isMoving, UK, FEEL, DT } from './physics.js';
 import { TIP, speedOf, powerFor, safeRadius, chalkWear, miscueRisk, cueAngle } from './cue.js';
-import { newFrame, judge, leftOf } from './rules.js';
+import { newFrame, judge, leftOf, wants, timeFoul } from './rules.js';
+import { dayNumber, shotFor, points } from './daily.js';
+import { makeSounds } from './sound.js';
 import { paintCloth as wearCloth, paintRails } from './wear.js';
 import { buildRoom } from './room.js';
 import { REGULARS, think, readShot } from './ai.js';
@@ -12,7 +14,7 @@ const SPEC = UK, HL = SPEC.L / 2, HW = SPEC.W / 2;
 const BAULK = -HL + SPEC.L / 5, SPOT = SPEC.L / 4;
 
 // ---------- Settings ----------
-const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 3, snd: 1, pub: 0, gfx: 1, v: 5, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
+const DEF = { cloth: 5, cush: 5, spin: 5, pock: 5, aim: 3, clk: 45, bo: 1, mus: 1, snd: 1, pub: 0, gfx: 1, v: 5, chk: 1, blk: 0, chalkC: 0, cueC: 0, clothC: 0 };
 const CHALKS = ['#3f86c6', '#3f9e63', '#c9463f', '#8a5cc2', '#e08a35', '#e2709c', '#e0b430'];
 const CUES = [['#d9ab66', '#1b1010'], ['#8a5630', '#2a0d0a'], ['#e3c592', '#8f1f25'], ['#c9a877', '#1f4b6b'], ['#f0d9a6', '#c79a4b']]; // shaft, butt
 const CLOTHS = ['#075a35', '#0b4a78', '#7a1a26', '#4a2a6e', '#2f3438'];
@@ -21,12 +23,13 @@ try { set = { ...DEF, ...JSON.parse(localStorage.getItem('pubpool') || '{}') }; 
 if (!(JSON.parse((() => { try { return localStorage.getItem('pubpool'); } catch {} })() || '{}').v >= 5)) set.aim = 3;   // older saves move to the new aim guide
 const save = () => { try { localStorage.setItem('pubpool', JSON.stringify(set)); } catch {} };
 const feel = { ...FEEL };
-let table;
+let table, stdTable = false;
 function applyFeel() {
-  feel.roll = FEEL.roll * Math.pow(1.13, 5 - set.cloth);
-  feel.cushE = FEEL.cushE + (set.cush - 5) * 0.018;
-  feel.cushMu = FEEL.cushMu * (0.5 + set.spin / 10);
-  table = buildTable(SPEC, 1 + (set.pock - 5) * 0.025);
+  const v = stdTable ? DEF : set;
+  feel.roll = FEEL.roll * Math.pow(1.13, 5 - v.cloth);
+  feel.cushE = FEEL.cushE + (v.cush - 5) * 0.018;
+  feel.cushMu = FEEL.cushMu * (0.5 + v.spin / 10);
+  table = buildTable(SPEC, 1 + (v.pock - 5) * 0.025);
 }
 applyFeel();
 
@@ -308,49 +311,55 @@ let mode = 'menu', kind = '', opp = null, frame = null, chalks = [1, 1], cpu = n
 const cue = () => world.balls[0];
 const poke = (n = 3) => { dirty = Math.max(dirty, n); };
 const isCpu = i => !!opp && i === 1;
-const canPlay = () => mode !== 'menu' && !busy && !cpu && !ended && !chalking;
+let match = { bo: 1, score: [0, 0], breaker: 0 }, held = false;
+const canPlay = () => mode !== 'menu' && !busy && !cpu && !ended && !chalking && !day?.wait;
 const seat = () => kind === 'two' && frame ? frame.turn : 0;                 // whose chalk and cue are in use
 const level = () => cpu || (busy && frame && isCpu(frame.turn)) ? 0.8 : set.chk ? chalks[seat()] : 1;
 const chalkColor = () => cpu || (busy && frame && isCpu(frame.turn)) ? opp.chalk : CHALKS[(set.chalkC + (seat() ? 2 : 0)) % CHALKS.length];
 const angleNow = () => cueAngle(world, aim, spin, Math.max(0.07, elUser));
 
-let store = { streak: 0, best: 0, won: 0, played: 0, high: 0, gold: false, game: null };
+let store = { streak: 0, best: 0, won: 0, played: 0, high: 0, gold: false, game: null, rec: {}, tut: false };
 try { store = { ...store, ...JSON.parse(localStorage.getItem('chalkup') || '{}') }; } catch {}
 const keep = () => { try { localStorage.setItem('chalkup', JSON.stringify(store)); } catch {} };
 const serial = () => {
-  if (mode === 'menu' || ended) return null;
+  if (mode === 'menu' || ended || !frame && kind !== 'prac') return null;
+  if (rp) return store.game;
   const b = busy && before ? before : null;
-  return { kind, opp: opp?.id || '', frame: b ? b.frame : frame, chalks: b ? b.chalks : chalks, hand: b ? b.hand : hand, shots, visit: b ? b.visit : visit, balls: (b ? b.balls : world.balls).map(x => ({ ...x, fall: null })) };
+  return { kind, match, ext: clock.ext, opp: opp?.id || '', frame: b ? b.frame : frame, chalks: b ? b.chalks : chalks, hand: b ? b.hand : hand, shots, visit: b ? b.visit : visit, balls: (b ? b.balls : world.balls).map(x => ({ ...x, fall: null })) };
 };
-const saveGame = () => { store.game = kind === 'prac' ? store.game : serial(); keep(); };
+const saveGame = () => { if (frame && !rp) store.game = serial(); keep(); };
 
 function setTable(list) {
   world = new World(table, feel, list.map((o, n) => makeBall(n, o[0], o[1], o[2], n ? SPEC.ballR : SPEC.cueR)));
   busy = false; strike = null; power = 0; elUser = 0; cpu = null; ended = false; before = null; chalking = 0; wipeBall(); syncMeshes();
 }
 function load(i) { // practice
-  const s = SETUPS[i]; mode = 'play'; kind = 'prac'; opp = null; frame = null; shots = 0; chalks = [1, 1];
+  const s = SETUPS[i]; enter('prac'); opp = null; frame = null; shots = 0; chalks = [1, 1];
   setTable(s.go()); hand = !!s.hand; aim = s.dir(); setSpin(...(s.spin || [0, 0])); ui(); aimDirty = true; poke(60);
 }
+function enter(k) { // clear away whatever mode came before
+  mode = 'play'; kind = k; if (k !== 'daily') { day = null; rings.visible = false; } if (k !== 'tut' && lesson) { lesson = null; showTip(); } rec = null; cine = null; rp = null; $('skip').hidden = true; tableFor();
+}
 function rackUp() { setTable(SETUPS[0].go()); hand = true; aim = SETUPS[0].dir(); setSpin(0, 0); }
-function startMatch(k, reg, breaker = 0) {
-  mode = 'play'; kind = k; opp = reg; chalks = [1, 1]; visit = 0; shots = 0;
+function startMatch(k, reg, breaker = 0, keepMatch = false) {
+  enter(k); opp = reg; if (!keepMatch) match = { bo: k === 'stay' ? 1 : set.bo, score: [0, 0], breaker }; match.breaker = breaker; clock.ext = [1, 1]; chalks = [1, 1]; visit = 0; shots = 0;
   rackUp(); frame = newFrame(k === 'two' ? ['Player 1', 'Player 2'] : ['You', reg.name], breaker, !!set.blk);
   saveGame(); nextTurn(true); ui(); aimDirty = true; poke(60);
   const who = breaker ? `${frame.names[1]} to break.` : `${frame.names[0] === 'You' ? 'You' : 'Player 1'} to break. Drag the cue ball to place it.`;
   say(who, reg && `${reg.name}: ${pick(reg.say.start)}`);
 }
 function resume(g) {
-  mode = 'play'; kind = g.kind; opp = REGULARS.find(r => r.id === g.opp) || null; frame = g.frame; chalks = g.chalks; shots = g.shots; visit = g.visit || 0;
+  enter(g.kind); match = g.match || { bo: 1, score: [0, 0], breaker: 0 }; clock.ext = g.ext || [1, 1]; opp = REGULARS.find(r => r.id === g.opp) || null; frame = g.frame; chalks = g.chalks; shots = g.shots; visit = g.visit || 0;
   setTable([]); world.balls = g.balls.map(b => ({ ...b })); hand = g.hand; syncMeshes(); setSpin(0, 0); aimAtNearest(); nextTurn(true); ui(); aimDirty = true; poke(60);
 }
-function toMenu() { if (mode === 'play') saveGame(); mode = 'menu'; cpu = null; busy = false; strike = null; topView = walk = false; say(''); ui(); poke(60); }
+function toMenu() { if (rp) endReplay(); if (mode === 'play' && !ended) saveGame(); enter(kind === 'daily' || kind === 'tut' ? '' : kind); mode = 'menu'; frame = null; ended = false; cpu = null; busy = false; strike = null; topView = walk = false; say(''); ui(); poke(60); }
 const pick = a => a[Math.floor(Math.random() * a.length)];
 function aimAtNearest() { const c = cue(); let d = 9; for (const b of world.balls) if (b !== c && b.on) { const e = Math.hypot(b.x - c.x, b.y - c.y); if (e < d) { d = e; aim = Math.atan2(b.y - c.y, b.x - c.x); } } }
 
 function nextTurn(quiet) {
   if (!isCpu(frame.turn)) { watch.held = false; watch.pitch = 0.62; settling = 0.9; }
   if (!frame || frame.over) return;
+  resetClock();
   if (isCpu(frame.turn)) cpu = { gen: think(world, frame, opp), phase: 'think', t: 0, res: null };
   else { cpu = null; if (kind === 'two' && !quiet) aimDirty = true; }
 }
@@ -381,6 +390,8 @@ function shoot(p, byCpu) {
     strike.speed *= 0.22 + Math.random() * 0.2; strike.dir += s * (0.06 + Math.random() * 0.16); strike.side *= 0.2; strike.vert *= 0.1;
   }
   if (!byCpu && set.chk) chalks[seat()] = Math.max(0, chalks[seat()] - chalkWear(off, p) * (mis ? 2 : 1));
+  plan = lookAhead(world, strike); cine = frame && !frame.isBreak ? planCine(plan, wants(frame, world.balls)[0] === 'black') : null; simT = 0;
+  rec = { balls: before.balls.map(b => ({ ...b })), aim, spin: { ...spin }, strike: { ...strike }, pot: plan.pots.find(q => q.kind !== 'cue'), good: false };
   cpu = null; busy = true; hand = false; shots++; shotDir = strike.dir; if (!byCpu && !walk) { watch.a = strike.dir; watch.held = false; watch.pitch = 0.62; } shotPos = [cue().x, cue().y]; log = { first: null, potted: [], cueIn: false };
   aimDirty = true; say(''); ui(); poke(60);
 }
@@ -388,10 +399,10 @@ function contact() { // the moment the tip meets the ball
   const s = strike, c = cue(), dx = Math.cos(aim), dy = Math.sin(aim), ce = Math.cos(s.el), se = Math.sin(s.el), a = spin.x, b = spin.y, m = Math.sqrt(1 - a * a - b * b);
   const n = [-m * ce * dx + a * dy + b * se * dx, -m * ce * dy - a * dx + b * se * dy, m * se + b * ce];
   world.events = []; world.strike(c, s.dir, s.speed, s.side, s.vert, s.el);
-  markBall(n, s.col, s.mis ? 0.9 : s.lvl); clothMark(c.x, c.y, s.col, s.lvl);
+  markBall(n, s.col, s.mis ? 0.9 : s.lvl); if (!rp) clothMark(c.x, c.y, s.col, s.lvl);
   puff([c.x + n[0] * c.r, c.y + n[1] * c.r, c.r + n[2] * c.r], s.col, Math.round(4 + s.lvl * 16 * (0.4 + s.p)), 0.25);
-  if (s.mis) { miscueSound(); say('Miscue! Chalk up, or strike nearer the centre.'); }
-  else { burst(950, 1.1, 0.055, 0.25 + s.p * 0.8); tone(230, 0.08, 0.15 + s.p * 0.4); }
+  if (s.mis) { miscueSound(); if (!rp) say('Miscue! Chalk up, or strike nearer the centre.'); }
+  else if (!files.play(ac, master, 'strike', 0.25 + s.p)) { burst(950, 1.1, 0.055, 0.25 + s.p * 0.8); tone(230, 0.08, 0.15 + s.p * 0.4); }
 }
 function retry() {
   if (!before || kind !== 'prac') return;
@@ -405,8 +416,10 @@ function respot() { // cue ball back behind the line
 }
 function settle() {
   busy = false; power = 0; elUser = 0; setSpin(0, 0);            // every new shot starts from centre ball
-  const c = cue();
-  if (!frame) {
+  const c = cue(); if (rec) rec.good = !!rec.pot && !log.cueIn;
+  if (kind === 'daily') { dailyDone(); if (!c.on) c.on = false; }
+  else if (kind === 'tut') { if (!c.on) respot(); hand = false; lessonShot(); }
+  else if (!frame) {
     if (!c.on) { respot(); say('In-off. Drag the cue ball anywhere behind the line.'); }
     else if (!world.balls.some(b => b.on && b !== c)) say(`Table cleared in ${shots} shot${shots === 1 ? '' : 's'}`);
   } else {
@@ -428,26 +441,164 @@ function settle() {
   ui(); aimDirty = true; poke(60);
 }
 function finish() {
-  ended = true; const won = frame.winner === 0, i = REGULARS.indexOf(opp); let title, text = frame.reason, go;
-  if (kind === 'two') { title = `${frame.names[frame.winner]} wins`; go = 'Rack them up again'; }
-  else {
-    store.played++; if (won) store.won++;
-    title = won ? 'Your frame' : `${opp.name} wins`; text += ` “${pick(opp.say[won ? 'lose' : 'win'])}”`; go = 'Rematch';
-    if (kind === 'stay') {
-      if (won) {
-        store.streak++; store.best = Math.max(store.best, store.streak);
-        if (i === REGULARS.length - 1 && !store.gold) { store.gold = true; title = 'You’ve cleared the pub'; text += ' The Landlord hands over his brass-butted cue and gold chalk. They’re yours in Settings.'; }
-        else text += store.streak === 1 ? ' One down, four to go.' : ` That’s ${store.streak} on the trot.`;
-        go = `Next up: ${REGULARS[store.streak % REGULARS.length].name}`;
-      } else { text += store.streak ? ` Your run ends at ${store.streak}.` : ''; store.streak = 0; go = `Back in the queue: ${REGULARS[0].name}`; }
-    }
+  ended = true; const won = frame.winner === 0, i = REGULARS.indexOf(opp), need = Math.ceil(match.bo / 2), w = frame.names[frame.winner]; let title, text = frame.reason, go;
+  match.score[frame.winner]++; const over = match.score[frame.winner] >= need, [x, y] = match.score, tally = `${Math.max(x, y)}\u2013${Math.min(x, y)}`;
+  if (opp) { store.played++; if (won) store.won++; const q = (store.rec[opp.id] ||= [0, 0]); q[won ? 0 : 1]++; text += ` “${pick(opp.say[won ? 'lose' : 'win'])}”`; }
+  title = over && match.bo > 1 ? (w === 'You' ? `You win ${tally}` : `${w} wins ${tally}`) : w === 'You' ? 'Your frame' : match.bo > 1 ? `${w}’s frame` : `${w} wins`;
+  if (!over) { text += x === y ? ` It’s ${x}\u2013${y}.` : ` ${x > y ? frame.names[0] : frame.names[1]} lead${(x > y ? frame.names[0] : '') === 'You' ? '' : 's'} ${tally}, best of ${match.bo}.`; go = 'Next frame'; }
+  else go = match.bo > 1 ? 'Play another match' : kind === 'two' ? 'Rack them up again' : 'Rematch';
+  if (kind === 'stay') {
+    if (won) {
+      store.streak++; store.best = Math.max(store.best, store.streak);
+      if (i === REGULARS.length - 1 && !store.gold) { store.gold = true; title = 'You’ve cleared the pub'; text += ' The Landlord hands over his brass-butted cue and gold chalk. They’re yours in Settings.'; }
+      else text += store.streak === 1 ? ' One down, four to go.' : ` That’s ${store.streak} on the trot.`;
+      go = `Next up: ${REGULARS[store.streak % REGULARS.length].name}`;
+    } else { text += store.streak ? ` Your run ends at ${store.streak}.` : ''; store.streak = 0; go = `Back in the queue: ${REGULARS[0].name}`; }
   }
-  store.game = null; keep(); bell(); syncLook();
-  $('endT').textContent = title; $('endP').textContent = text; $('endGo').textContent = go; ui(); poke(60);
+  match.over = over; store.game = null; keep(); if (!files.play(ac, master, 'win', 0.8)) bell(); syncLook();
+  $('endT').textContent = title; $('endP').textContent = text; $('endGo').textContent = go; $('endRe').hidden = !rec?.good; ui(); poke(60);
   setTimeout(() => { if (ended) $('sEnd').classList.add('on'); }, 900);
 }
-$('endGo').onclick = () => { $('sEnd').classList.remove('on'); audio(); const last = frame; if (kind === 'stay') startMatch('stay', REGULARS[store.streak % REGULARS.length], last.winner === 0 ? 1 : 0); else startMatch(kind, opp, last.winner === 0 ? 1 : 0); };
-$('endMenu').onclick = () => { $('sEnd').classList.remove('on'); toMenu(); };
+const nextFrame = () => { if (kind === 'stay') startMatch('stay', REGULARS[store.streak % REGULARS.length], 1 - match.breaker); else startMatch(kind, opp, 1 - match.breaker, !match.over); };
+$('endGo').onclick = () => { $('sEnd').classList.remove('on'); audio(); nextFrame(); };
+$('endMenu').onclick = () => { $('sEnd').classList.remove('on'); if (!match.over) nextFrame(); toMenu(); };
+
+// ---------- Shot clock ----------
+// Competition timing: 45 seconds a shot, counted down from 5, one 15 second extension each per frame. Running out is a foul.
+const clock = { left: 0, ext: [1, 1], shown: -1, pull: 0 };
+const clockOn = () => !!frame && set.clk > 0 && !frame.isBreak && !frame.over;
+const paused = () => document.hidden || !!document.querySelector('.sheet.on:not(#sSpin)');
+function resetClock() { clock.left = set.clk; clock.shown = -1; showClock(); }
+function showClock() {
+  const on = clockOn(), n = Math.max(0, Math.ceil(clock.left)), el = $('clock'), mine = on && !cpu && !busy && !isCpu(frame.turn); el.hidden = !on; if (!on) return;
+  $('clockN').textContent = n; el.style.setProperty('--k', clamp(clock.left / set.clk, 0, 1)); el.classList.toggle('hot', n <= 5 && mine);
+  const can = mine && clock.ext[frame.turn] > 0; el.disabled = !can; $('clockX').textContent = clock.ext[frame.turn] ? '+15' : 'used'; el.setAttribute('aria-label', `${n} seconds left. ${can ? 'Tap for 15 more' : ''}`);
+}
+function runClock(dt) {
+  if (!clockOn() || busy || ended || rp || paused()) return;
+  if (cpu) { clock.left = Math.max(9, clock.left - dt); if (Math.ceil(clock.left) !== clock.shown) { clock.shown = Math.ceil(clock.left); showClock(); } return; }
+  clock.left -= dt; const n = Math.ceil(clock.left);
+  if (n !== clock.shown) { if (n <= 5 && n > 0 && clock.shown > 0 && !(ac && files.play(ac, master, 'tick', 0.8))) { tone(n === 1 ? 1320 : 980, 0.07, 0.25); } clock.shown = n; showClock(); }
+  if (clock.left <= 0) timeUp();
+}
+function extend() { if (!clockOn() || busy || cpu || !clock.ext[frame.turn]) return; clock.ext[frame.turn] = 0; clock.left += 15; clock.shown = -1; audio(); say('Extension. 15 more seconds.'); showClock(); }
+function timeUp() {
+  const r = timeFoul(frame, world.balls); clock.pull++; visit = 0; chalking = 0; elUser = 0; setSpin(0, 0); setPower(0); $('sSpin').classList.remove('on'); hand = frame.hand;
+  if (!(ac && files.play(ac, master, 'timeup', 0.9))) { tone(330, 0.35, 0.3); tone(247, 0.5, 0.3, 0.2); }
+  say(r.msg, opp && `${opp.name}: ${pick(['Any time you like.', 'We close at eleven, you know.', 'I’ve grown a beard.'])}`); saveGame(); nextTurn(); ui(); aimDirty = true; poke(60);
+}
+$('clock').onclick = extend;
+
+// ---------- Big moments: slow camera on the black, and replays ----------
+let simT = 0, plan = null, cine = null, rp = null, rec = null;
+// Play the shot out ahead of time so the camera knows what's coming
+function lookAhead(w, s) {
+  w = w.clone(); w.events = []; const c = w.balls[0], black = w.balls.find(b => b.kind === 'black' && b.on), p = { pots: [], near: null }; w.strike(c, s.dir, s.speed, s.side, s.vert, s.el);
+  for (let i = 0; i < 40000; i++) {
+    if (!w.step()) break;
+    if (w.events.length) { for (const e of w.events) if (e.t === 'pot') p.pots.push({ id: e.b.id, kind: e.b.kind, hole: e.b.fall || nearestHole(e.b), t: i * DT }); w.events = []; }
+    if (black && black.on && !p.near && i % 20 === 0 && Math.hypot(black.vx, black.vy) > 0.05) { const h = nearestHole(black), dx = h.x - black.x, dy = h.y - black.y, d = Math.hypot(dx, dy); if (d < 0.2 && (black.vx * dx + black.vy * dy) / d > 0.6 * Math.hypot(black.vx, black.vy)) p.near = { hole: h, t: i * DT, id: black.id }; }
+  }
+  return p;
+}
+const nearestHole = b => table.holes.reduce((m, h) => Math.hypot(h.x - b.x, h.y - b.y) < Math.hypot(m.x - b.x, m.y - b.y) ? h : m);
+function planCine(p, onBlack) {
+  const b = p.pots.find(q => q.kind === 'black'), n = p.near; if (still || topView) return null;
+  if (b) return { hole: b.hole, id: b.id, from: Math.max(0, b.t - 0.42), to: b.t + 0.12 };
+  return n && onBlack ? { hole: n.hole, id: n.id, from: Math.max(0, n.t - 0.2), to: n.t + 0.5 } : null;
+}
+const cineOn = () => busy && ((cine && strike?.done && simT >= cine.from && simT <= cine.to) || !!rp);
+const pace = () => rp ? (strike?.done ? 0.5 : 0.35) : cineOn() ? 0.2 : 1;
+let wasCine = false;
+function cineCam() { // low down behind the pocket, looking back at the ball coming in
+  const h = rp ? rp.hole : cine.hole, b = world.balls.find(x => x.id === (rp ? rp.id : cine.id)), l = Math.hypot(h.x, h.y * (h.x ? 1.6 : 1)), ox = h.x / l, oy = h.y * (h.x ? 1.6 : 1) / l, seen = b.on || b.fall ? b : h, far = clamp(Math.hypot(seen.x - h.x, seen.y - h.y), 0.1, 1.4);
+  gf = innerHeight > innerWidth ? 50 : 38; gu.set(0, 1, 0); const back = 0.2 + far * 0.22;
+  gp.set(h.x + ox * back, 0.17 + far * 0.2, -(h.y + oy * back)); gt.set(h.x + (seen.x - h.x) * 0.6, 0.01, -(h.y + (seen.y - h.y) * 0.6));
+}
+const canReplay = () => !!rec && rec.good && !rp && !busy && !cpu && !chalking && mode !== 'menu';
+function replay() {
+  if (!canReplay()) return; audio(); setPower(0);
+  rp = { hole: rec.pot.hole, id: rec.pot.id, end: rec.pot.t + 0.55, world, quats: meshes.map(m => m.quaternion.clone()), marks: marks.map(m => ({ ...m })), aim, spin: { ...spin }, el: elUser, hand, sheet: $('sEnd').classList.contains('on') ? 'sEnd' : $('sDay').classList.contains('on') ? 'sDay' : '' };
+  $('sEnd').classList.remove('on'); $('sDay').classList.remove('on');
+  world = new World(table, feel, rec.balls.map(b => ({ ...b }))); syncMeshes(); aim = rec.aim; setSpin(rec.spin.x, rec.spin.y); shotPos = [cue().x, cue().y]; shotDir = rec.strike.dir; log = { first: null, potted: [], cueIn: false };
+  strike = { ...rec.strike, t: -0.25, done: false }; simT = 0; cueEl = strike.el; busy = true; hand = false; snap = true; $('skip').hidden = false; ui(); poke(60);
+}
+function endReplay() {
+  if (!rp) return; const r = rp; rp = null; world = r.world; busy = false; strike = null; syncMeshes(); meshes.forEach((m, i) => m.quaternion.copy(r.quats[i])); marks = r.marks; paintMarks();
+  aim = r.aim; elUser = r.el; hand = r.hand; setSpin(r.spin.x, r.spin.y); power = 0; snap = true; $('skip').hidden = true; if (r.sheet) $(r.sheet).classList.add('on'); ui(); aimDirty = true; poke(60);
+}
+$('skip').onclick = endReplay; $('bReplay').onclick = $('endRe').onclick = $('dayRe').onclick = replay;
+
+// ---------- Daily shot ----------
+let day = null; // { n, go, live }
+const RINGS = [[0.03, 0.9], [0.12, 0.42], [0.24, 0.28], [0.36, 0.18]], rings = new THREE.Group(); rings.visible = false; world3.add(rings);
+RINGS.forEach(([r, o], i) => { const m = new THREE.Mesh(i ? new THREE.RingGeometry(r - 0.004, r, 64) : new THREE.CircleGeometry(r, 32), new THREE.MeshBasicMaterial({ color: '#ffd84a', transparent: true, opacity: o, depthWrite: false })); m.position.z = 0.0016; m.renderOrder = 1; rings.add(m); });
+const today = () => { const n = dayNumber(); if (store.day?.n !== n) store.day = { n, goes: [] }; return store.day; };
+function setDaily() {
+  day.wait = false; const s = shotFor(day.n), K = { c: 'cue', r: 'red', y: 'yellow', b: 'black' }; setTable(s.b.map(([k, x, y]) => [K[k], x, y])); chalks = [1, 1]; hand = false; rings.visible = true; rings.position.set(s.t[0], s.t[1], 0);
+  const r = world.balls[1]; aim = Math.atan2(r.y - cue().y, r.x - cue().x); setSpin(0, 0); ui(); aimDirty = true; poke(60);
+}
+function startDaily() {
+  const d = today(); enter('daily'); opp = null; frame = null; shots = 0; topView = true; walk = false; day = { n: d.n, live: d.goes.length < 3 }; setDaily();
+  say(day.live ? 'Pot the red and finish the white in the rings. Three goes, best one counts.' : 'Your three goes are done, but you can keep practising it.');
+}
+function dailyDone() {
+  const c = cue(), t = shotFor(day.n).t, pot = log.potted.includes('red') && log.first === 'red' && !log.cueIn && !log.potted.includes('black'), dist = c.on ? Math.hypot(c.x - t[0], c.y - t[1]) : 9, p = points(pot, dist), d = today(); rec.points = p;
+  say(log.cueIn ? 'In-off. No score.' : !pot ? (log.first && log.first !== 'red' ? 'Wrong ball first. No score.' : 'Missed the pot. No score.') : p >= 98 ? `${p}! Dead centre.` : `${p} out of 100. ${Math.round(dist * 100)}cm from the middle.`);
+  day.wait = true;
+  if (day.live && d.n === day.n && d.goes.length < 3) {
+    d.goes.push(p); if (d.goes.length === 1) { store.dayRun = store.lastDay === day.n - 1 ? (store.dayRun || 0) + 1 : 1; store.lastDay = day.n; } keep();
+    if (d.goes.length === 3) { day.live = false; day.over = true; const at = day; setTimeout(() => { (function wait() { if (day !== at || kind !== 'daily' || mode !== 'play') return; rp || busy ? setTimeout(wait, 500) : dayEnd(); })(); }, 1700); day.wait = true; return; }
+  }
+  const at = world; setTimeout(function again() { if (world === at && kind === 'daily' && mode === 'play' && !busy) setDaily(); else if (rp && rp.world === at) setTimeout(again, 800); }, 2100);
+}
+const best = g => Math.max(0, ...g), squares = g => g.map(p => p >= 90 ? '🟡' : p >= 70 ? '🟢' : p >= 40 ? '🔴' : '⚫').join('');
+const shareText = () => { const d = today(), u = /claude/.test(location.host) ? '' : '\n' + location.origin + location.pathname; return `Chalk Up daily shot ${d.n}\n${squares(d.goes)} Best: ${best(d.goes)}/100${u}`; };
+function dayEnd() {
+  const d = today(), b = best(d.goes); day.over = false; bell(); $('dayT').textContent = `${b} out of 100`; $('dayP').textContent = `${b >= 95 ? 'That’s going on the wall.' : b >= 75 ? 'Tidy. Very tidy.' : b >= 40 ? 'Potted it. Now find the rings.' : 'Tough one. Same time tomorrow?'}${store.dayRun > 1 ? ` That’s ${store.dayRun} days running.` : ''}`;
+  $('dayGoes').replaceChildren(...d.goes.map((p, i) => { const r = document.createElement('div'), a = document.createElement('span'), e = document.createElement('i'), n = document.createElement('b'); a.textContent = `Go ${i + 1}`; e.style.setProperty('--w', p + '%'); n.textContent = p; if (p === b) r.className = 'top'; r.append(a, e, n); return r; }));
+  $('dayRe').hidden = !rec?.good; $('dayShare').textContent = 'Share your score'; $('sDay').classList.add('on'); ui();
+}
+$('dayShare').onclick = async () => {
+  const t = shareText(); let ok = false;
+  if (navigator.share) try { await navigator.share({ text: t }); ok = true; } catch (e) { if (e.name === 'AbortError') return; }
+  if (!ok) try { await navigator.clipboard.writeText(t); $('dayShare').textContent = 'Copied. Paste it in the chat'; } catch { $('dayShare').textContent = 'Couldn’t copy. Take a screenshot'; }
+};
+$('dayAgain').onclick = () => { $('sDay').classList.remove('on'); startDaily(); }; $('dayMenu').onclick = () => { $('sDay').classList.remove('on'); toMenu(); };
+
+// ---------- First lesson ----------
+let lesson = null; // { step, then }
+const STEPS = [
+  { set: 'pot', el: 'view', text: 'Drag left or right on the table until the line runs through the red.', ok: () => Math.abs(aim) < 0.014 && !lesson.touch },
+  { el: 'pow', text: 'Lovely. Now pull the power bar down about a third and let go.', shot: r => r ? 'Get in! That’s a pot.' : null, miss: 'Close. Line it up and try again.' },
+  { set: 'screw', el: 'spin', text: 'Now make the white come back. Tap the white ball at the bottom, then drag the dot low.', ok: () => spin.y < -0.2 && !$('sSpin').classList.contains('on') },
+  { el: 'pow', text: 'Pull the power back to about halfway and let go.', shot: () => 'See it come back? That’s screw. Left and right add side.' },
+  { set: 'chalk', el: 'chalk', text: 'Spin wears your chalk off, and low chalk means miscues. Tap the cube to chalk up.', ok: () => chalks[0] > 0.95 && !chalking },
+  { text: 'That’s all you need. Drag to look round while the balls are rolling, and tap a ball to line up on it.', done: true }
+];
+function startLesson(then) { enter('tut'); opp = null; frame = null; topView = walk = false; lesson = { step: -1, then }; stepTo(0); }
+function stepTo(i) {
+  const s = STEPS[i]; lesson.step = i;
+  if (s.set) { setTable([['cue', -0.1, 0], ['red', 0.42, 0]]); if (s.set === 'pot') { const h = table.holes.find(q => q.x > 0 && q.y > 0); setTable([['cue', h.x - 0.78, h.y - 0.78], ['red', h.x - 0.34, h.y - 0.34]]); }
+    else { const h = table.holes.find(q => q.x > 0 && q.y < 0); setTable([['cue', h.x - 0.66, h.y + 0.66], ['red', h.x - 0.36, h.y + 0.36]]); }
+    lesson.line = Math.atan2(world.balls[1].y - cue().y, world.balls[1].x - cue().x); aim = lesson.line + (s.set === 'pot' ? 0.16 : 0); chalks = [s.set === 'chalk' ? 0.15 : 1, 1]; hand = false; setSpin(0, 0); aimDirty = true; }
+  ui(); showTip(); poke(60);
+}
+function showTip(extra) {
+  const s = lesson && STEPS[lesson.step]; $('tip').hidden = !s; document.querySelectorAll('.pulse').forEach(e => e.classList.remove('pulse')); if (!s) return;
+  $('tipT').textContent = (extra ? extra + ' ' : '') + s.text; $('tipGo').hidden = !s.done; $('tipSkip').hidden = !!s.done; if (s.el && s.el !== 'view') $(s.el).classList.add('pulse'); $('tip').style.top = $('hud').getBoundingClientRect().bottom + 8 + 'px';
+}
+function runLesson() { const s = STEPS[lesson.step]; if (!s.ok || busy || chalking) return; if (lesson.step === 0) { if (Math.abs(aim - lesson.line) < 0.012 && !held) stepTo(1); } else if (s.ok()) stepTo(lesson.step + 1); }
+function lessonShot() {
+  const s = STEPS[lesson.step], pot = log.potted.includes('red'); if (!s.shot) { const i = STEPS.slice(0, lesson.step + 1).findLastIndex(x => x.set); stepTo(i); return; }
+  const at = lesson, m = s.shot(pot); setTimeout(() => { if (lesson !== at || busy) return; if (m) { stepTo(lesson.step + 1); showTip(m); } else { stepTo(0); showTip(s.miss); } }, 700);
+}
+function endLesson() { const then = lesson?.then; lesson = null; store.tut = true; keep(); showTip(); busy = false; strike = null; if (then) then(); else toMenu(); }
+$('tipGo').onclick = $('tipSkip').onclick = () => { audio(); endLesson(); };
+const first = go => () => { audio(); if (!store.tut && !store.played) startLesson(go); else go(); };
+
+// Daily shots always use the standard table, so scores are fair whatever you've changed in Settings
+function tableFor() { const std = kind === 'daily' || kind === 'tut'; if (std === stdTable) return; stdTable = std; applyFeel(); buildTableMesh(); }
 
 // ---------- Chalk: dust, the cube, and marks on the cloth ----------
 const DN = 90, dustPos = new Float32Array(DN * 3).fill(9), dustV = [], dustGeo = new THREE.BufferGeometry(), dustCol = new Float32Array(DN * 3);
@@ -487,7 +638,7 @@ function runChalk(dt) {
 
 // ---------- Aim guide: runs the real physics ahead of the shot ----------
 // 3 full, 2 short, 1 line and ghost ball, 0 just a stub, -1 off. On Auto, better opponents give you less.
-const guide = () => set.aim === 3 ? (opp ? opp.guide : 3) : set.aim ? set.aim + 1 : -1;
+const guide = () => kind === 'daily' ? 2 : kind === 'tut' ? 3 : set.aim === 3 ? (opp ? opp.guide : 3) : set.aim ? set.aim + 1 : -1;
 function predict() {
   aimDirty = false;
   const lv = guide(), show = canPlay() && lv >= 0;
@@ -518,17 +669,19 @@ function predict() {
 }
 
 // ---------- Sound (made in code, no files) ----------
-let ac, noise, master;
+let ac, noise, master; const files = makeSounds(), playFile = files.play; files.play = (...a) => set.snd ? playFile(...a) : true;
 function audio() {
   if (!set.snd) return;
   if (!ac) {
     try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
     noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    master = ac.createDynamicsCompressor(); master.connect(ac.destination);
+    master = ac.createDynamicsCompressor(); master.connect(ac.destination); files.load(ac);
   }
   if (ac.state !== 'running') ac.resume().catch(() => {});
-  murmur();
+  murmur(); files.music(ac, !!set.mus);
 }
+document.addEventListener('soundsready', () => { $('rowMus').hidden = !files.tracks; });
+document.addEventListener('visibilitychange', () => { if (ac) files.music(ac, !document.hidden && !!set.mus && !!set.snd); });
 function burst(freq, q, dur, vol, type = 'bandpass', delay = 0) {
   if (!ac || !set.snd || vol < 0.003) return;
   const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
@@ -542,12 +695,17 @@ function tone(freq, dur, vol, delay = 0) {
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g).connect(master); o.start(t); o.stop(t + dur);
 }
 function sounds(ev) {
+  if (!ac || !set.snd) { if (ev.some(e => e.t === 'pot') && navigator.vibrate) try { navigator.vibrate(14); } catch {} return; }
   let clicks = 0;
   for (const e of ev) {
-    if (e.t === 'ball' && clicks++ < 4) { const v = clamp(e.v / 4, 0, 1); burst(1750 + 700 * v, 1.6, 0.045, 0.1 + v * 1.1 - (v < 0.02 ? 0.09 : 0)); tone(1180 + Math.random() * 60, 0.05, v * 0.32); tone(190, 0.07, v * 0.55); }
-    if (e.t === 'cush') { const v = clamp(e.v / 4, 0, 1); burst(180, 0.8, 0.14, v * 1.7, 'lowpass'); tone(85, 0.12, v * 0.5); }
-    if (e.t === 'pot') { burst(420, 1, 0.09, 0.7, 'lowpass'); tone(130, 0.12, 0.3); if (navigator.vibrate) try { navigator.vibrate(12); } catch {} }
-    if (e.t === 'down') { burst(300, 0.7, 0.13, 0.9, 'lowpass'); burst(240, 0.9, 0.7, 0.22, 'lowpass', 0.12); }
+    if (e.t === 'ball' && clicks++ < 4) { const v = clamp(e.v / 4, 0, 1); if (files.play(ac, master, 'ball', v * 1.3, 0.94 + Math.random() * 0.12)) continue; burst(1750 + 700 * v, 1.6, 0.045, 0.1 + v * 1.1 - (v < 0.02 ? 0.09 : 0)); tone(1180 + Math.random() * 60, 0.05, v * 0.32); tone(190, 0.07, v * 0.55); }
+    if (e.t === 'cush') { const v = clamp(e.v / 4, 0, 1); if (files.play(ac, master, 'cushion', v * 1.4)) continue; burst(180, 0.8, 0.14, v * 1.7, 'lowpass'); tone(85, 0.12, v * 0.5); }
+    if (e.t === 'pot') {
+      if (navigator.vibrate) try { navigator.vibrate(e.b.kind === 'cue' ? [20, 60, 20] : e.v > 1.5 ? 28 : 14); } catch {}
+      if (files.play(ac, master, 'pot', 0.6 + Math.min(0.5, e.v / 6))) continue; const v = 0.6 + Math.min(0.5, e.v / 6);
+      tone(88, 0.2, 0.75 * v); tone(142, 0.11, 0.4 * v); burst(520, 0.9, 0.07, 1.1 * v, 'lowpass'); burst(1500, 1.4, 0.03, 0.35 * v); // the thunk of leather and slate
+    }
+    if (e.t === 'down') { if (files.play(ac, master, 'return', 0.7)) continue; burst(300, 0.7, 0.13, 0.9, 'lowpass'); burst(240, 0.9, 0.7, 0.22, 'lowpass', 0.12); }
   }
 }
 
@@ -558,6 +716,7 @@ async function murmur() {
   if (hum) { hum.gain.setTargetAtTime(want ? 0.5 : 0, ac.currentTime, 0.4); return; }
   if (!want || humming) return; humming = true;
   try {
+    await files.load(ac); let own = files.get('pub'); if (own) { const src = ac.createBufferSource(); src.buffer = own; src.loop = true; hum = ac.createGain(); hum.gain.value = 0; src.connect(hum).connect(ac.destination); src.start(); return murmur(); }
     const sr = 22050, T = 14, F = 1.5, off = new OfflineAudioContext(1, sr * (T + F), sr), out = off.createBiquadFilter(); out.type = 'lowpass'; out.frequency.value = 1100; out.connect(off.destination);
     for (let v = 0; v < 13; v++) {
       const o = off.createOscillator(), a = off.createBiquadFilter(), b = off.createBiquadFilter(), g = off.createGain(), base = v % 3 ? 95 + Math.random() * 45 : 170 + Math.random() * 50, vol = 0.05 + Math.random() * 0.1; o.type = 'sawtooth';
@@ -570,8 +729,8 @@ async function murmur() {
     const src = ac.createBufferSource(); src.buffer = buf; src.loop = true; hum = ac.createGain(); hum.gain.value = 0; src.connect(hum).connect(ac.destination); src.start(); murmur();
   } catch { humming = false; }
 }
-const squeak = () => { for (let i = 0; i < 4; i++) burst(2300 + (i % 2) * 700, 5, 0.12, 0.3, 'bandpass', i * 0.15); };
-const miscueSound = () => { burst(3800, 3, 0.07, 1.1); tone(1500, 0.05, 0.3); tone(900, 0.09, 0.2, 0.02); };
+const squeak = () => { if (files.play(ac, master, 'chalk', 0.8)) return; for (let i = 0; i < 4; i++) burst(2300 + (i % 2) * 700, 5, 0.12, 0.3, 'bandpass', i * 0.15); };
+const miscueSound = () => { if (files.play(ac, master, 'miscue', 1)) return; burst(3800, 3, 0.07, 1.1); tone(1500, 0.05, 0.3); tone(900, 0.09, 0.2, 0.02); };
 const bell = () => { for (const [f, d] of [[1240, 0], [1240, 0.28]]) { tone(f, 0.9, 0.22, d); tone(f * 2.76, 0.4, 0.07, d); } };
 
 // ---------- Interface ----------
@@ -584,11 +743,12 @@ function say(t, quote) {
 const pip = (c, gone) => { const i = document.createElement('i'); i.style.background = c === 'black' ? '#000' : COL[c]; if (gone) i.className = 'gone'; return i; };
 function ui() {
   const B = document.body.classList; B.toggle('busy', !canPlay()); B.toggle('topv', topView); B.toggle('menu', mode === 'menu'); B.toggle('match', !!frame && mode !== 'menu');
-  $('bView').textContent = topView ? 'Walk round' : walk ? 'Cue view' : 'Top view'; $('bRetry').disabled = !before; $('bRetry').hidden = kind !== 'prac'; $('bMenu').textContent = kind === 'prac' ? 'Shots' : 'Menu';
+  $('bView').textContent = topView ? 'Walk' : walk ? 'Cue view' : 'Top view'; $('bRetry').disabled = !before; $('bRetry').hidden = kind !== 'prac'; $('bReplay').hidden = !frame && kind !== 'daily'; $('bReplay').disabled = !canReplay() || ended; showClock();
+  $('info').hidden = kind !== 'daily' || mode === 'menu'; if (day) { const g = today().goes; $('info').textContent = `Daily shot ${day.n}. ` + (day.live ? `Go ${g.length + (day.wait ? 0 : 1)} of 3. ` : 'Just practising. ') + (g.length ? `Best ${best(g)}` : ''); } $('bMenu').textContent = kind === 'prac' ? 'Shots' : 'Menu';
   $('tray').replaceChildren(...world.balls.filter(b => !b.on && !b.fall && b.kind !== 'cue').map(b => pip(b.kind)));
   if (frame) for (const i of [0, 1]) {
     const el = $('p' + i), col = frame.colour[i], on = frame.turn === i && !frame.over; el.classList.toggle('on', on);
-    el.querySelector('b').textContent = frame.names[i]; el.querySelector('em').textContent = on && frame.shots > 1 ? '2 shots' : on && cpu ? 'Thinking' : '';
+    el.querySelector('b').textContent = frame.names[i]; const sc = el.querySelector('i.sc'); sc.hidden = match.bo < 2; sc.textContent = match.score[i]; el.querySelector('em').textContent = on && frame.shots > 1 ? '2 shots' : on && cpu ? 'Thinking' : '';
     const d = el.querySelector('.dots'), n = col ? leftOf(world.balls, col) : 0;
     if (!col) { const s = document.createElement('span'); s.textContent = frame.isBreak ? 'Ready to break' : 'Open table'; d.replaceChildren(s); }
     else if (!n) { const s = document.createElement('span'); s.textContent = 'On the black'; d.replaceChildren(pip('black'), s); }
@@ -605,6 +765,7 @@ function home() {
   const g = store.game, r = $('mResume'), n = REGULARS[store.streak % REGULARS.length]; r.hidden = !g;
   if (g) r.textContent = g.kind === 'two' ? 'Carry on: two players' : `Carry on against ${REGULARS.find(x => x.id === g.opp)?.name}`;
   $('mStayN').textContent = store.streak ? `${store.streak} on the trot. Next up: ${n.name}` : `Beat all five regulars in a row. First up: ${n.name}`;
+  { const d = today().goes; $('mDayN').textContent = !d.length ? 'Everyone gets the same shot. Three goes' : d.length < 3 ? `${3 - d.length} ${d.length === 2 ? 'go' : 'goes'} left. Best so far ${best(d)}` : `Today: ${best(d)} out of 100. New one tomorrow`; }
   $('stats').textContent = store.played ? `Won ${store.won} of ${store.played}. Best run ${store.best}. Most potted in a visit ${store.high}.` : '';
 }
 const mix = new THREE.Color();
@@ -629,17 +790,17 @@ function setSpin(x, y) {
   $('fEl').value = Math.round(elUser * 57.3); $('oEl').textContent = elUser ? `${Math.round(elUser * 57.3)}°` : 'Flat'; showChalk();
   aimDirty = true; poke();
 }
-const drag = (el, down, move, up) => {
+const drag = (el, down, move, up) => { // one finger at a time
   let id = null;
-  el.addEventListener('pointerdown', e => { if (id !== null) return; id = e.pointerId; try { el.setPointerCapture(id); } catch {} audio(); e.preventDefault(); down(e); });
+  el.addEventListener('pointerdown', e => { if (id !== null) return; id = e.pointerId; try { el.setPointerCapture(id); } catch {} audio(); e.preventDefault(); held = true; down(e); });
   el.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
-  const end = ok => e => { if (e.pointerId !== id) return; id = null; up(e, ok); };
+  const end = ok => e => { if (e.pointerId !== id) return; id = null; held = false; if (lesson) poke(); up(e, ok); };
   el.addEventListener('pointerup', end(true)); el.addEventListener('pointercancel', end(false));
 };
 // Power: pull down, let go to shoot, push back to the top to cancel
-{ let y0 = 0, live = false;
-  drag($('pow'), e => { live = canPlay(); y0 = e.clientY; }, e => { if (live && canPlay()) { setPower(clamp((e.clientY - y0) / ($('pow').clientHeight - 50), 0, 1)); aimDirty = true; poke(); } },
-    (e, ok) => { if (!live) return; live = false; const p = power; if (ok && p >= 0.03) shoot(p); else { setPower(0); aimDirty = true; poke(); } }); }
+{ let y0 = 0, live = false, turnId = 0; // turnId: a pull left over from before a time foul mustn't play the next shot
+  drag($('pow'), e => { live = canPlay(); turnId = clock.pull; y0 = e.clientY; }, e => { if (live && turnId === clock.pull && canPlay()) { setPower(clamp((e.clientY - y0) / ($('pow').clientHeight - 50), 0, 1)); aimDirty = true; poke(); } },
+    (e, ok) => { if (!live || turnId !== clock.pull) return; live = false; const p = power; if (ok && p >= 0.03) shoot(p); else { setPower(0); aimDirty = true; poke(); } }); }
 // Fine aim
 let fineOff = 0;
 { let x0 = 0;
@@ -669,17 +830,17 @@ const item = (list, name, note, go) => { const b = document.createElement('butto
 SETUPS.forEach((s, i) => item('setups', s.name, s.note, () => { load(i); if (s.hand) say('Drag the cue ball to place it behind the line'); }));
 item('setups', 'Main menu', '', toMenu);
 const GUIDES = ['almost no aim guide', 'line and ghost ball only', 'short aim guide', 'full aim guide'];
-REGULARS.forEach(r => item('regs', r.name, `${r.note} You get ${/^[aeiou]/.test(GUIDES[r.guide]) ? '' : 'the '}${GUIDES[r.guide]}.`.replace('the line', 'the line').replace('the short', 'a short').replace('the full', 'the full'), () => startMatch('one', r)));
+const listRegs = () => { $('regs').replaceChildren(); REGULARS.forEach(r => { const q = store.rec[r.id]; item('regs', r.name + (q ? `  ${q[0]}\u2013${q[1]}` : ''), `${r.note} You get ${/^[aeiou]/.test(GUIDES[r.guide]) ? '' : 'the '}${GUIDES[r.guide]}.`.replace('the line', 'the line').replace('the short', 'a short').replace('the full', 'the full'), () => startMatch('one', r)); }); };
 $('mResume').onclick = () => { audio(); if (store.game) resume(store.game); };
-$('mStay').onclick = () => { audio(); startMatch('stay', REGULARS[store.streak % REGULARS.length]); };
-$('mPick').onclick = () => open('sPick'); $('mPrac').onclick = () => open('sPrac'); $('mTwo').onclick = () => { audio(); startMatch('two', null); };
-const SEGS = [['segPub', 'pub'], ['segGfx', 'gfx'], ['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
+$('mStay').onclick = first(() => startMatch('stay', REGULARS[store.streak % REGULARS.length])); $('mDay').onclick = first(startDaily); $('mLesson').onclick = () => { audio(); $('sHelp').classList.remove('on'); startLesson(null); };
+$('mPick').onclick = first(() => { if (mode !== 'menu') toMenu(); listRegs(); open('sPick'); }); $('mPrac').onclick = () => open('sPrac'); $('mTwo').onclick = first(() => { if (mode !== 'menu') toMenu(); open('sTwo'); }); $('twoGo').onclick = () => { $('sTwo').classList.remove('on'); audio(); startMatch('two', null); };
+const SEGS = [['segClk', 'clk'], ['segBo', 'bo'], ['segBo2', 'bo'], ['segMus', 'mus'], ['segPub', 'pub'], ['segGfx', 'gfx'], ['segAim', 'aim'], ['segSnd', 'snd'], ['segChk', 'chk'], ['segBlk', 'blk']];
 const SL = { fCloth: ['cloth', 'oCloth', ['Slow', 'Pub normal', 'Fast']], fCush: ['cush', 'oCush', ['Dead', 'Pub normal', 'Lively']], fSpin: ['spin', 'oSpin', ['Less', 'Pub normal', 'More']], fPock: ['pock', 'oPock', ['Tighter', 'Pub normal', 'Bigger']] };
 function syncSet() {
   for (const id in SL) { const [k, o, n] = SL[id], d = set[k] - 5; $(id).value = set[k]; $(o).textContent = d === 0 ? n[1] : `${n[d < 0 ? 0 : 2]} ${Math.abs(d)}`; }
   for (const [id, k] of SEGS) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === set[k]));
 }
-function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; applyGfx(); murmur(); ui(); aimDirty = true; poke(); }
+function changed(pock) { applyFeel(); world.table = table; if (pock) buildTableMesh(); save(); syncSet(); if (frame) frame.carryBlack = !!set.blk; applyGfx(); murmur(); if (ac) files.music(ac, !!set.mus && !!set.snd); if (clockOn() && clock.left > set.clk) clock.left = set.clk; ui(); aimDirty = true; poke(); }
 for (const id in SL) $(id).oninput = e => { set[SL[id][0]] = +e.target.value; changed(id === 'fPock'); };
 for (const [id, k] of SEGS) $(id).onclick = e => { const b = e.target.closest('button'); if (b) { set[k] = +b.dataset.v; changed(); audio(); } };
 $('defaults').onclick = () => { for (const k of ['cloth', 'cush', 'spin', 'pock']) set[k] = DEF[k]; changed(true); };
@@ -746,7 +907,8 @@ let snap = true, gf = 46, camAim = 0, orbit = 2.2; const still = matchMedia('(pr
 function camera(dt) {
   const W = innerWidth, H = innerHeight, tall = H > W * 1.05;
   const near = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
-  if (mode === 'menu') { // slow drift round the table behind the menu
+  if (cineOn()) cineCam();
+  else if (mode === 'menu') { // slow drift round the table behind the menu
     const a = orbit, r = tall ? 2.1 : 1.7; gf = tall ? 50 : 42; gu.set(0, 1, 0); gp.set(Math.cos(a) * r * 1.05, 0.62, Math.sin(a) * r); gt.set(0, tall ? 0.22 : 0.1, 0);
   } else if (topView) {
     gf = 30; const TL = SPEC.L + 0.29, TW = SPEC.W + 0.29, t2 = Math.tan(gf * Math.PI / 360);
@@ -803,18 +965,18 @@ function advance(dt) {
   }
   if (!busy || !strike?.done) return;
   acc += dt; const from = world.balls.map(b => [b.wx, b.wy, b.wz]); let going = true;
-  while (acc >= DT && going) { going = world.step(); acc -= DT; }
+  while (acc >= DT && going) { going = world.step(); acc -= DT; simT += DT; }
   world.balls.forEach((b, i) => {
     const w = from[i]; ax.set((b.wx + w[0]) / 2, (b.wy + w[1]) / 2, (b.wz + w[2]) / 2); const l = ax.length();
     if (l > 1e-4) meshes[i].quaternion.premultiply(q.setFromAxisAngle(ax.multiplyScalar(1 / l), l * dt));
   });
   if (world.events.length) { const potted = world.events.some(e => e.t === 'down'); readShot(world.events, cue(), log); sounds(world.events); world.events = []; if (potted) ui(); }
-  if (!going) { strike = null; settle(); }
+  if (rp) { if (!going || simT > rp.end) endReplay(); } else if (!going) { strike = null; settle(); }
 }
 function draw() {
   world.balls.forEach((b, i) => { const m = meshes[i]; m.visible = b.on || !!b.fall; m.position.set(b.x, b.y, b.r + b.z); const s = contacts[i]; s.visible = b.on; s.position.x = b.x; s.position.y = b.y; });
-  const c = cue(), pull = strike ? strike.p * Math.max(0, 1 - strike.t / 0.07) : power;
-  cueG.visible = mode !== 'menu' && !ended && (cpu ? cpu.phase !== 'think' : !busy || (strike && strike.t < 0.45));
+  const c = cue(), pull = strike ? strike.p * clamp(1 - strike.t / 0.07, 0, 1) : power;
+  cueG.visible = mode !== 'menu' && (!ended || rp) && (cpu ? cpu.phase !== 'think' : !busy || (strike && strike.t < 0.45));
   if (cueG.visible) {
     const follow = strike ? Math.min(0.05, Math.max(0, strike.t - 0.07) * 0.5) : 0, gap = strike ? pull * 0.24 - follow : 0.012 + pull * 0.24 + (chalking ? 0.05 : 0), el = cueEl, ce = Math.cos(el), se = Math.sin(el);
     const d = c0(c), px = Math.sin(aim), py = -Math.cos(aim), R = c.r, back = R * Math.sqrt(1 - spin.x ** 2 - spin.y ** 2) + gap;
@@ -834,7 +996,8 @@ function frameLoop(t) {
   tick(dt);
 }
 function tick(dt) {
-  if (busy) { advance(dt); poke(); }
+  runClock(dt); if (lesson && !busy) runLesson();
+  if (busy) { const slow = pace(); advance(dt * slow); poke(); const c = cineOn(); if (c !== wasCine) { wasCine = c; snap = true; } } else wasCine = false;
   if (cpu && mode !== 'menu') runCpu(dt);
   if (chalking) runChalk(dt);
   if (dustT > 0) runDust(dt);
@@ -849,8 +1012,8 @@ function tick(dt) {
 syncSet(); syncLook(); paintMarks(); applyGfx();
 setTable(SETUPS[0].go());
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ v: 4, game: serial(), topView, walk, watch }));
-const boot = d => { if (d?.v === 4 && d.game?.balls?.length) { topView = !!d.topView; walk = !!d.walk; Object.assign(watch, d.watch); resume(d.game); } ui(); resize(); };
+hot?.snapshot?.(() => ({ v: 6, game: serial(), topView, walk, watch }));
+const boot = d => { if (d?.v === 6 && d.game?.balls?.length) { topView = !!d.topView; walk = !!d.walk; Object.assign(watch, d.watch); resume(d.game); } ui(); resize(); };
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
 if (!window.__noLoop) requestAnimationFrame(frameLoop);
-window.pool = { info: () => ({ ...renderer.info.render }), raw: () => renderer.render(scene, cam), watch, pub, get walk() { return walk; }, zoom(b) { const p = b ? cueG.position : meshes[0].position; cam.position.set(p.x - 0.16, 0.12, -p.y + 0.1); cam.up.set(0, 1, 0); cam.fov = 24; cam.lookAt(p.x, p.z, -p.y); cam.updateProjectionMatrix(); renderer.render(scene, cam); }, cam, think, tick, load, shoot, setSpin, startMatch, toMenu, resume, chalkUp, REGULARS, serial, get world() { return world; }, get busy() { return busy; }, get cpu() { return cpu; }, get frame() { return frame; }, get ended() { return ended; }, get chalks() { return chalks; }, set aim(a) { aim = a; aimDirty = true; }, get aim() { return aim; }, set hand(h) { hand = h; } };
+window.pool = { clock, replay, endReplay, startDaily, startLesson, dayEnd, set, store, shareText, get rp() { return rp; }, get cine() { return cine; }, get rec() { return rec; }, get lesson() { return lesson; }, get day() { return day; }, get match() { return match; }, get simT() { return simT; }, timeUp, extend,  info: () => ({ ...renderer.info.render }), raw: () => renderer.render(scene, cam), watch, pub, get walk() { return walk; }, zoom(b) { const p = b ? cueG.position : meshes[0].position; cam.position.set(p.x - 0.16, 0.12, -p.y + 0.1); cam.up.set(0, 1, 0); cam.fov = 24; cam.lookAt(p.x, p.z, -p.y); cam.updateProjectionMatrix(); renderer.render(scene, cam); }, cam, think, tick, load, shoot, setSpin, startMatch, toMenu, resume, chalkUp, REGULARS, serial, get world() { return world; }, get busy() { return busy; }, get cpu() { return cpu; }, get frame() { return frame; }, get ended() { return ended; }, get chalks() { return chalks; }, set aim(a) { aim = a; aimDirty = true; }, get aim() { return aim; }, set hand(h) { hand = h; } };
